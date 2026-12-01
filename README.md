@@ -29,14 +29,14 @@ npm run dev:server  # http://localhost:3001
 
 ## Scripts
 
-| Command | What it does |
-|---|---|
-| `npm run lint` | ESLint across the repo (includes `jsx-a11y` for the frontend). |
-| `npm run typecheck` | `tsc --noEmit` across every package. |
-| `npm run test` | Unit tests (shared, server, web). |
-| `npm run test:e2e` | Playwright end-to-end tests (requires `npx playwright install`). |
-| `npm run build` | Production build of every package. |
-| `npm run format` / `format:check` | Prettier. |
+| Command                           | What it does                                                     |
+| --------------------------------- | ---------------------------------------------------------------- |
+| `npm run lint`                    | ESLint across the repo (includes `jsx-a11y` for the frontend).   |
+| `npm run typecheck`               | `tsc --noEmit` across every package.                             |
+| `npm run test`                    | Unit tests (shared, server, web).                                |
+| `npm run test:e2e`                | Playwright end-to-end tests (requires `npx playwright install`). |
+| `npm run build`                   | Production build of every package.                               |
+| `npm run format` / `format:check` | Prettier.                                                        |
 
 Commits are enforced as [Conventional Commits](https://www.conventionalcommits.org/)
 via commitlint + husky (`.husky/commit-msg`).
