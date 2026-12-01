@@ -1,0 +1,2 @@
+echo "pre-push: running format check, lint, typecheck, and unit tests…"
+npm run format:check && npm run lint && npm run typecheck && npm run test
