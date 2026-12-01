@@ -53,6 +53,9 @@ function App() {
       setStatus('idle');
     } catch (error) {
       setCompanies([]);
+      // Otherwise the map stays centered on a stale prior location with no
+      // markers on it — reset to the default view along with clearing results.
+      setCenter(DEFAULT_CENTER);
       setStatus('error');
       setErrorMessage(error instanceof Error ? error.message : 'Something went wrong — try again.');
     } finally {
