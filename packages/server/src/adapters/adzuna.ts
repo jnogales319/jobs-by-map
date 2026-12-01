@@ -31,6 +31,7 @@ export interface AdzunaSearchParams {
 
 interface AdzunaRawJob {
   title: string;
+  description?: string;
   created?: string;
   redirect_url: string;
   company?: { display_name?: string };
@@ -56,6 +57,13 @@ export interface NormalizedAdzunaJob {
   postedDate?: string;
   locationLabel?: string;
   coordinates?: Coordinates;
+  /**
+   * Kept (unlike most of Adzuna's payload) because it's the only signal
+   * available for deriving work arrangement (remote/hybrid/onsite) — Adzuna
+   * has no structured field for that (§3.1a), so title+description text is
+   * all there is to parse.
+   */
+  description?: string;
 }
 
 export interface NormalizedAdzunaSearch {
@@ -108,6 +116,7 @@ export function normalizeAdzunaResponse(raw: AdzunaRawResponse): NormalizedAdzun
         ...(hasCoordinates && {
           coordinates: { latitude: job.latitude as number, longitude: job.longitude as number },
         }),
+        ...(job.description !== undefined && { description: job.description }),
       };
     }),
   };
