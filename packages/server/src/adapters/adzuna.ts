@@ -135,9 +135,25 @@ export function normalizeAdzunaResponse(raw: AdzunaRawResponse): NormalizedAdzun
 }
 
 /**
+ * Thrown on a non-OK Adzuna response. Carries the HTTP status so callers
+ * (app.ts) can differentiate bad-credentials/rate-limit/outage server-side
+ * (at least in logs) instead of collapsing every failure into one generic
+ * message.
+ */
+export class AdzunaError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = 'AdzunaError';
+  }
+}
+
+/**
  * The actual network call. Deliberately thin — all the logic worth testing
- * lives in normalizeAdzunaResponse above. Not covered by CI tests (would
- * require live network / a real key); exercise manually during development.
+ * lives in normalizeAdzunaResponse above and in the error-status mapping
+ * here (exercised with a stubbed fetch in adzuna.test.ts — no live network).
  */
 export async function searchAdzuna(
   params: AdzunaSearchParams,
@@ -146,7 +162,10 @@ export async function searchAdzuna(
   const response = await fetch(buildAdzunaSearchUrl(params, credentials));
 
   if (!response.ok) {
-    throw new Error(`Adzuna search failed: ${response.status} ${response.statusText}`);
+    throw new AdzunaError(
+      `Adzuna search failed: ${response.status} ${response.statusText}`,
+      response.status,
+    );
   }
 
   const raw = (await response.json()) as AdzunaRawResponse;

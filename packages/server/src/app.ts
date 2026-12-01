@@ -1,16 +1,28 @@
 import cors from 'cors';
 import express, { type Request, type Response } from 'express';
-import type { AdzunaCredentials } from './adapters/adzuna.js';
+import { AdzunaError, type AdzunaCredentials } from './adapters/adzuna.js';
 import { GeocodeError } from './geocoding/nominatim.js';
 import { runSearch } from './search/searchPipeline.js';
 
 const DEFAULT_RANGE_MILES = 25; // docs/SPEC.md §4
 
+/**
+ * Fails fast at startup if the Adzuna key isn't configured, rather than
+ * silently defaulting to empty strings and failing mysteriously on the
+ * first real request (every search would 401 against Adzuna with no clue
+ * why from the server logs alone).
+ */
 function readCredentials(): AdzunaCredentials {
-  return {
-    appId: process.env.ADZUNA_APP_ID ?? '',
-    appKey: process.env.ADZUNA_APP_KEY ?? '',
-  };
+  const appId = process.env.ADZUNA_APP_ID;
+  const appKey = process.env.ADZUNA_APP_KEY;
+
+  if (!appId || !appKey) {
+    throw new Error(
+      'Missing Adzuna credentials: set ADZUNA_APP_ID and ADZUNA_APP_KEY (see packages/server/.env.example) before starting the server.',
+    );
+  }
+
+  return { appId, appKey };
 }
 
 /**
@@ -76,7 +88,26 @@ async function handleSearch(req: Request, res: Response, credentials: AdzunaCred
       return;
     }
 
-    console.error('search failed:', error);
+    if (error instanceof AdzunaError) {
+      // Differentiate server-side at least enough to know which kind of
+      // upstream failure this was — bad credentials, rate-limited, or a
+      // real outage look identical to the client (a generic 502), but
+      // shouldn't look identical in the logs.
+      if (error.status === 401 || error.status === 403) {
+        console.error(
+          'Adzuna authentication failed — check ADZUNA_APP_ID/ADZUNA_APP_KEY:',
+          error.message,
+        );
+      } else if (error.status === 429) {
+        console.error('Adzuna rate-limited (429):', error.message);
+      } else {
+        console.error('Adzuna request failed:', error.message);
+      }
+      res.status(502).json({ error: 'Search failed — try again' });
+      return;
+    }
+
+    console.error('search failed (unexpected):', error);
     res.status(502).json({ error: 'Search failed — try again' });
   }
 }
