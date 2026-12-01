@@ -4,6 +4,16 @@ interface ResultsListProps {
   companies: Company[];
   highlightedCompany: string | null;
   onHighlight: (companyName: string | null) => void;
+  /**
+   * Whether Adzuna reports more matching jobs beyond what's been fetched so
+   * far (docs/SPEC.md §7) — controls whether the "Load more" control
+   * renders at all. Each additional page is a real Adzuna call, so this is
+   * never fetched speculatively.
+   */
+  hasMore?: boolean;
+  /** True while a "load more" request is in flight — disables the control and relabels it. */
+  isLoadingMore?: boolean;
+  onLoadMore?: () => void;
 }
 
 /**
@@ -12,45 +22,59 @@ interface ResultsListProps {
  * Hover AND focus both trigger the highlight, so the map-sync interaction
  * works for keyboard users, not just mouse users.
  */
-export function ResultsList({ companies, highlightedCompany, onHighlight }: ResultsListProps) {
+export function ResultsList({
+  companies,
+  highlightedCompany,
+  onHighlight,
+  hasMore = false,
+  isLoadingMore = false,
+  onLoadMore,
+}: ResultsListProps) {
   if (companies.length === 0) {
     return <p>No companies found. Try widening the range or adjusting the title filter.</p>;
   }
 
   return (
-    <ul aria-label="Matching companies">
-      {companies.map((company) => {
-        const isHighlighted = company.name === highlightedCompany;
+    <>
+      <ul aria-label="Matching companies">
+        {companies.map((company) => {
+          const isHighlighted = company.name === highlightedCompany;
 
-        return (
-          <li key={company.name}>
-            <article
-              aria-current={isHighlighted ? 'true' : undefined}
-              onMouseEnter={() => onHighlight(company.name)}
-              onMouseLeave={() => onHighlight(null)}
-              onFocus={() => onHighlight(company.name)}
-              onBlur={() => onHighlight(null)}
-            >
-              {/* h2, not h3 — nothing sits between this and the page's h1
-                  (caught by the e2e a11y scan's heading-order check). */}
-              <h2>
-                <a href={company.careersPageUrl}>{company.name}</a>
-              </h2>
-              {/* Distance is approximate — provider geocoding is area-centroid
-                  precision, not per-listing (docs/SPEC.md §3.1a). */}
-              <p>~{company.distanceMiles.toFixed(1)} mi away</p>
+          return (
+            <li key={company.name}>
+              <article
+                aria-current={isHighlighted ? 'true' : undefined}
+                onMouseEnter={() => onHighlight(company.name)}
+                onMouseLeave={() => onHighlight(null)}
+                onFocus={() => onHighlight(company.name)}
+                onBlur={() => onHighlight(null)}
+              >
+                {/* h2, not h3 — nothing sits between this and the page's h1
+                    (caught by the e2e a11y scan's heading-order check). */}
+                <h2>
+                  <a href={company.careersPageUrl}>{company.name}</a>
+                </h2>
+                {/* Distance is approximate — provider geocoding is area-centroid
+                    precision, not per-listing (docs/SPEC.md §3.1a). */}
+                <p>~{company.distanceMiles.toFixed(1)} mi away</p>
 
-              <ul aria-label={`Matching jobs at ${company.name}`}>
-                {company.matchedJobs.map((job) => (
-                  <li key={job.title}>
-                    <a href={job.applyUrl}>{job.title}</a> <span>({job.workArrangement})</span>
-                  </li>
-                ))}
-              </ul>
-            </article>
-          </li>
-        );
-      })}
-    </ul>
+                <ul aria-label={`Matching jobs at ${company.name}`}>
+                  {company.matchedJobs.map((job) => (
+                    <li key={job.title}>
+                      <a href={job.applyUrl}>{job.title}</a> <span>({job.workArrangement})</span>
+                    </li>
+                  ))}
+                </ul>
+              </article>
+            </li>
+          );
+        })}
+      </ul>
+      {hasMore && onLoadMore && (
+        <button type="button" onClick={onLoadMore} disabled={isLoadingMore}>
+          {isLoadingMore ? 'Loading more…' : 'Load more'}
+        </button>
+      )}
+    </>
   );
 }
