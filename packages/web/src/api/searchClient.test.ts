@@ -32,6 +32,26 @@ describe('fetchSearchResults', () => {
     expect(url).toContain('location=San+Diego%2C+CA');
     expect(url).toContain('titleFilter=Software+Developer');
     expect(url).toContain('rangeMiles=25');
+    // Default off — omitted entirely when not requested, not sent as "false".
+    expect(url).not.toContain('excludeDefense');
+  });
+
+  it('includes excludeDefense=true only when the query asks for it', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ query: {}, companies: [] }),
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    await fetchSearchResults({
+      location: 'San Diego, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+      excludeDefense: true,
+    });
+
+    const [url] = fetchMock.mock.calls[0] as [string];
+    expect(url).toContain('excludeDefense=true');
   });
 
   it('forwards an AbortSignal to fetch, so an in-flight request can be cancelled', async () => {

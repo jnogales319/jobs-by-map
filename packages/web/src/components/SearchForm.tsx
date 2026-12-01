@@ -13,14 +13,16 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
   const [location, setLocation] = useState('');
   const [rangeMiles, setRangeMiles] = useState(DEFAULT_RANGE_MILES);
   const [titleFilter, setTitleFilter] = useState('');
+  const [excludeDefense, setExcludeDefense] = useState(false);
 
   const locationId = useId();
   const rangeId = useId();
   const titleId = useId();
+  const excludeDefenseId = useId();
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSearch({ location, rangeMiles, titleFilter });
+    onSearch({ location, rangeMiles, titleFilter, excludeDefense });
   }
 
   return (
@@ -59,6 +61,25 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
           onChange={(e) => setTitleFilter(e.target.value)}
           placeholder="Software Developer"
         />
+      </div>
+
+      <div>
+        <input
+          id={excludeDefenseId}
+          type="checkbox"
+          checked={excludeDefense}
+          onChange={(e) => setExcludeDefense(e.target.checked)}
+          aria-describedby={`${excludeDefenseId}-hint`}
+        />
+        <label htmlFor={excludeDefenseId}>Exclude defense / military jobs</label>
+        {/* Best-effort, not a guarantee (docs/SPEC.md §7) — a small,
+            incomplete company-name list plus a text keyword heuristic, so
+            it can miss some defense-adjacent jobs and occasionally flag an
+            unrelated one. */}
+        <p id={`${excludeDefenseId}-hint`}>
+          Best-effort filter — may miss some defense-related postings or occasionally exclude an
+          unrelated one.
+        </p>
       </div>
 
       {/* Text changes too, not just a visual spinner — an accessible

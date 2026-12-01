@@ -15,6 +15,7 @@ export async function fetchSearchResults(
     location: query.location,
     titleFilter: query.titleFilter,
     rangeMiles: String(query.rangeMiles),
+    ...(query.excludeDefense && { excludeDefense: 'true' }),
   });
 
   const response = await fetch(`/api/search?${params.toString()}`, {
