@@ -5,9 +5,11 @@ const DEFAULT_RANGE_MILES = 25; // docs/SPEC.md §4
 
 interface SearchFormProps {
   onSearch: (query: SearchQuery) => void;
+  /** Disables the form and swaps the button label while a search is in flight. */
+  isLoading?: boolean;
 }
 
-export function SearchForm({ onSearch }: SearchFormProps) {
+export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
   const [location, setLocation] = useState('');
   const [rangeMiles, setRangeMiles] = useState(DEFAULT_RANGE_MILES);
   const [titleFilter, setTitleFilter] = useState('');
@@ -59,7 +61,11 @@ export function SearchForm({ onSearch }: SearchFormProps) {
         />
       </div>
 
-      <button type="submit">Search</button>
+      {/* Text changes too, not just a visual spinner — an accessible
+          equivalent for screen-reader/non-visual users (docs/SPEC.md §8). */}
+      <button type="submit" disabled={isLoading}>
+        {isLoading ? 'Searching…' : 'Search'}
+      </button>
     </form>
   );
 }
