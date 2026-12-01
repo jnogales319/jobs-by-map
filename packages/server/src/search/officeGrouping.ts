@@ -2,6 +2,7 @@ import type { Company, Coordinates, JobPosting, Office } from '@jobs-by-map/shar
 import { distanceInMiles } from '@jobs-by-map/shared';
 import type { NormalizedAdzunaJob } from '../adapters/adzuna.js';
 import { matchesTitleFilter } from '../matching/titleMatcher.js';
+import { normalizeKey } from '../util/normalizeKey.js';
 import { detectWorkArrangement } from './workArrangement.js';
 
 export interface GroupIntoCompaniesOptions {
@@ -44,7 +45,7 @@ export function groupIntoCompanies(
   // normalized form.
   const byCompany = new Map<string, { displayName: string; jobs: NormalizedAdzunaJob[] }>();
   for (const job of jobs) {
-    const key = normalizeCompanyKey(job.companyName);
+    const key = normalizeKey(job.companyName, { collapseWhitespace: true });
     const existing = byCompany.get(key);
     if (existing) {
       existing.jobs.push(job);
@@ -127,10 +128,6 @@ export function groupIntoCompanies(
   companies.sort((a, b) => a.distanceMiles - b.distanceMiles);
 
   return companies;
-}
-
-function normalizeCompanyKey(companyName: string): string {
-  return companyName.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 // Offices within this distance of an already-accepted one are treated as
