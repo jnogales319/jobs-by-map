@@ -34,6 +34,23 @@ describe('fetchSearchResults', () => {
     expect(url).toContain('rangeMiles=25');
   });
 
+  it('forwards an AbortSignal to fetch, so an in-flight request can be cancelled', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ query: {}, companies: [] }),
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const controller = new AbortController();
+
+    await fetchSearchResults(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      controller.signal,
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as [string, { signal?: AbortSignal }];
+    expect(init.signal).toBe(controller.signal);
+  });
+
   it('throws the server-provided error message on a failed response', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: false,

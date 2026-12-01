@@ -7,14 +7,19 @@ import type { SearchQuery, SearchResult } from '@jobs-by-map/shared';
  * (vite.config.ts) so this works with a plain relative path and no CORS
  * setup is needed.
  */
-export async function fetchSearchResults(query: SearchQuery): Promise<SearchResult> {
+export async function fetchSearchResults(
+  query: SearchQuery,
+  signal?: AbortSignal,
+): Promise<SearchResult> {
   const params = new URLSearchParams({
     location: query.location,
     titleFilter: query.titleFilter,
     rangeMiles: String(query.rangeMiles),
   });
 
-  const response = await fetch(`/api/search?${params.toString()}`);
+  const response = await fetch(`/api/search?${params.toString()}`, {
+    ...(signal !== undefined && { signal }),
+  });
 
   if (!response.ok) {
     const body = (await response.json().catch(() => undefined)) as { error?: string } | undefined;
