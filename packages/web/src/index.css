@@ -18,3 +18,11 @@ body {
 #root {
   min-height: 100vh;
 }
+
+/* The title/form/list/map previously slammed against the browser edge —
+   give the page sensible margins and cap its width on wide viewports. */
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
