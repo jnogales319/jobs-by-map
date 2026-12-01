@@ -10,7 +10,7 @@ npm workspaces monorepo:
 
 - `packages/shared` — domain types and geo/distance math, used by both apps.
 - `packages/server` — TypeScript/Express backend. Proxies the job-search
-  provider (API keys can't live in the browser) and will host the
+  provider (API keys can't live in the browser) and hosts the
   office-qualification and title-matching logic (see `docs/SPEC.md` §3, §5).
 - `packages/web` — React/Vite frontend. Map + list, side-by-side.
 - `packages/e2e` — Playwright end-to-end tests.
@@ -51,9 +51,16 @@ convention and the living-documentation audit every PR requires.
 
 ## Current state
 
-This is a scaffold: the domain model, geo math, Adzuna adapter (normalization
-only, tested against a recorded fixture), and UI layout are real and tested.
-The actual search pipeline — fan out to the adapter, run office-qualification
-and title matching, return results — is not wired up yet (`/api/search`
-currently returns `501`, and the UI renders sample data). See `docs/SPEC.md`
-§7 and the `TODO`s in `packages/server/src/app.ts` and `packages/web/src/App.tsx`.
+The search pipeline is real end-to-end: `/api/search` geocodes the query
+location (Nominatim, cached), calls the Adzuna adapter (also cached), groups
+results into companies, and runs office-qualification (`docs/SPEC.md` §3.1)
+and the title matcher (`docs/SPEC.md` §5, `packages/server/src/matching/`)
+itself rather than trusting the provider's own filtering. The frontend calls
+this endpoint directly — no more sample data — with a loading/error state on
+the search form.
+
+Known v1 gaps carried over from `docs/SPEC.md`: distance is area-centroid
+precision at best (§3.1a), a remote-first company with zero city-tagged
+postings anywhere is invisible to office-qualification (§3.1's known gap),
+and a company's "careers page" link is actually its first matched job's
+apply URL (Adzuna has no canonical careers-page field).
