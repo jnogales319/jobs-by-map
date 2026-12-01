@@ -1,5 +1,5 @@
 import type { Company, Coordinates, JobPosting, Office } from '@jobs-by-map/shared';
-import { distanceInMiles, nearest } from '@jobs-by-map/shared';
+import { distanceInMiles } from '@jobs-by-map/shared';
 import type { NormalizedAdzunaJob } from '../adapters/adzuna.js';
 import { matchesTitleFilter } from '../matching/titleMatcher.js';
 import { detectWorkArrangement } from './workArrangement.js';
@@ -97,13 +97,16 @@ export function groupIntoCompanies(
       continue; // office exists, but nothing here matches this query's title filter
     }
 
-    const nearestMatch = nearest(origin, dedupedOffices);
-
+    // Computed once per office and reused for both the office list and the
+    // company's overall (nearest) distance — distanceInMiles was previously
+    // called twice per office (once via nearest(), again here).
     const offices: Office[] = dedupedOffices.map((candidate) => ({
       locationLabel: candidate.locationLabel,
       coordinates: { latitude: candidate.latitude, longitude: candidate.longitude },
       distanceMiles: distanceInMiles(origin, candidate),
     }));
+
+    const nearestDistanceMiles = Math.min(...offices.map((office) => office.distanceMiles));
 
     companies.push({
       name: companyName,
@@ -111,12 +114,12 @@ export function groupIntoCompanies(
       // the first matched job's own apply link is used as a reasonable
       // stand-in for v1. A "real" careers-page lookup (e.g. deriving a
       // domain and guessing /careers) is out of scope here.
-      // Both arrays are non-empty here (guarded above), so the index access
+      // matchedJobs is non-empty here (guarded above), so the index access
       // is safe despite noUncheckedIndexedAccess.
       careersPageUrl: matchedJobs[0]!.applyUrl,
       offices,
       matchedJobs,
-      distanceMiles: nearestMatch?.distanceMiles ?? offices[0]!.distanceMiles,
+      distanceMiles: nearestDistanceMiles,
     });
   }
 
