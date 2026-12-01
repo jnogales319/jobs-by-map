@@ -62,6 +62,25 @@ describe('buildAdzunaSearchUrl', () => {
     expect(withWhatOr).toContain('what_or=software+developer+engineer+swe');
     expect(withoutWhatOr).not.toContain('what_or=');
   });
+
+  it('defaults to page 1, and uses the given page number in the URL path — for "load more"', () => {
+    const defaultPage = buildAdzunaSearchUrl(
+      { where: 'San Diego' },
+      { appId: 'id', appKey: 'key' },
+    );
+    const explicitPage1 = buildAdzunaSearchUrl(
+      { where: 'San Diego', page: 1 },
+      { appId: 'id', appKey: 'key' },
+    );
+    const page2 = buildAdzunaSearchUrl(
+      { where: 'San Diego', page: 2 },
+      { appId: 'id', appKey: 'key' },
+    );
+
+    expect(defaultPage).toContain('/search/1?');
+    expect(explicitPage1).toContain('/search/1?');
+    expect(page2).toContain('/search/2?');
+  });
 });
 
 describe('normalizeAdzunaResponse', () => {
