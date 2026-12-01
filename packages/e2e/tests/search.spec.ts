@@ -5,7 +5,9 @@ import { expect, test } from '@playwright/test';
  * Happy-path scaffold per docs/SPEC.md §8. These two render/a11y checks
  * predate the real /api/search pipeline and still hold regardless of it.
  */
-test('search form renders with accessible labels and sample results', async ({ page }) => {
+test('search form and results layout render with accessible labels before any search', async ({
+  page,
+}) => {
   await page.goto('/');
 
   await expect(page.getByLabel(/location/i)).toBeVisible();
