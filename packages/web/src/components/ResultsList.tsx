@@ -1,0 +1,54 @@
+import type { Company } from '@jobs-by-map/shared';
+
+interface ResultsListProps {
+  companies: Company[];
+  highlightedCompany: string | null;
+  onHighlight: (companyName: string | null) => void;
+}
+
+/**
+ * The accessible source of truth for results (docs/SPEC.md §8) — the map is a
+ * visual enhancement layered on top of this list, not the other way around.
+ * Hover AND focus both trigger the highlight, so the map-sync interaction
+ * works for keyboard users, not just mouse users.
+ */
+export function ResultsList({ companies, highlightedCompany, onHighlight }: ResultsListProps) {
+  if (companies.length === 0) {
+    return <p>No companies found. Try widening the range or adjusting the title filter.</p>;
+  }
+
+  return (
+    <ul aria-label="Matching companies">
+      {companies.map((company) => {
+        const isHighlighted = company.name === highlightedCompany;
+
+        return (
+          <li key={company.name}>
+            <article
+              aria-current={isHighlighted ? 'true' : undefined}
+              onMouseEnter={() => onHighlight(company.name)}
+              onMouseLeave={() => onHighlight(null)}
+              onFocus={() => onHighlight(company.name)}
+              onBlur={() => onHighlight(null)}
+            >
+              <h3>
+                <a href={company.careersPageUrl}>{company.name}</a>
+              </h3>
+              {/* Distance is approximate — provider geocoding is area-centroid
+                  precision, not per-listing (docs/SPEC.md §3.1a). */}
+              <p>~{company.distanceMiles.toFixed(1)} mi away</p>
+
+              <ul aria-label={`Matching jobs at ${company.name}`}>
+                {company.matchedJobs.map((job) => (
+                  <li key={job.title}>
+                    <a href={job.applyUrl}>{job.title}</a> <span>({job.workArrangement})</span>
+                  </li>
+                ))}
+              </ul>
+            </article>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

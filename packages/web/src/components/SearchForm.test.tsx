@@ -1,0 +1,39 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { SearchForm } from './SearchForm.tsx';
+
+describe('SearchForm', () => {
+  it('exposes every input via an accessible label', () => {
+    render(<SearchForm onSearch={vi.fn()} />);
+
+    // Accessible-name queries double as an a11y check: if a label/input
+    // association breaks, these queries fail (docs/SPEC.md §8).
+    expect(screen.getByLabelText(/location/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/range/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/job title filter/i)).toBeInTheDocument();
+  });
+
+  it('defaults range to 25 miles, per docs/SPEC.md §4', () => {
+    render(<SearchForm onSearch={vi.fn()} />);
+    expect(screen.getByLabelText(/range/i)).toHaveValue(25);
+  });
+
+  it('calls onSearch with the entered values on submit', async () => {
+    const onSearch = vi.fn();
+    const user = userEvent.setup();
+    render(<SearchForm onSearch={onSearch} />);
+
+    await user.type(screen.getByLabelText(/location/i), 'San Diego, CA');
+    await user.clear(screen.getByLabelText(/range/i));
+    await user.type(screen.getByLabelText(/range/i), '10');
+    await user.type(screen.getByLabelText(/job title filter/i), 'Software Developer');
+    await user.click(screen.getByRole('button', { name: /search/i }));
+
+    expect(onSearch).toHaveBeenCalledWith({
+      location: 'San Diego, CA',
+      rangeMiles: 10,
+      titleFilter: 'Software Developer',
+    });
+  });
+});
