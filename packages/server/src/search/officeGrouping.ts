@@ -35,19 +35,27 @@ export function groupIntoCompanies(
   jobs: readonly NormalizedAdzunaJob[],
   { origin, rangeMiles, titleFilter }: GroupIntoCompaniesOptions,
 ): Company[] {
-  const byCompany = new Map<string, NormalizedAdzunaJob[]>();
+  // Grouped by a normalized key (trim, collapse internal whitespace,
+  // case-fold) rather than exact string equality — real Adzuna data varies
+  // ("Leidos" / "Leidos " / "LEIDOS" have all been observed), and treating
+  // those as different companies would both split one company's jobs
+  // across multiple rows and dilute its office evidence. The *display*
+  // name keeps the first-seen original casing/whitespace rather than the
+  // normalized form.
+  const byCompany = new Map<string, { displayName: string; jobs: NormalizedAdzunaJob[] }>();
   for (const job of jobs) {
-    const existing = byCompany.get(job.companyName);
+    const key = normalizeCompanyKey(job.companyName);
+    const existing = byCompany.get(key);
     if (existing) {
-      existing.push(job);
+      existing.jobs.push(job);
     } else {
-      byCompany.set(job.companyName, [job]);
+      byCompany.set(key, { displayName: job.companyName.trim(), jobs: [job] });
     }
   }
 
   const companies: Company[] = [];
 
-  for (const [companyName, companyJobs] of byCompany) {
+  for (const { displayName: companyName, jobs: companyJobs } of byCompany.values()) {
     // Office evidence (§3.1): only jobs with coordinates count — a bare
     // "Remote" posting (no city) contributes none, which is how a
     // remote-only, no-city-anywhere company is correctly excluded.
@@ -116,6 +124,10 @@ export function groupIntoCompanies(
   companies.sort((a, b) => a.distanceMiles - b.distanceMiles);
 
   return companies;
+}
+
+function normalizeCompanyKey(companyName: string): string {
+  return companyName.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function dedupeByCoordinates<T extends Coordinates>(candidates: T[]): T[] {

@@ -197,4 +197,33 @@ describe('groupIntoCompanies', () => {
 
     expect(companies.map((c) => c.name)).toEqual(['Closer Co', 'Farther Co']);
   });
+
+  it("groups companies by a normalized name — trim/whitespace/case differences don't split them", () => {
+    const companies = groupIntoCompanies(
+      [
+        job({
+          companyName: 'Leidos',
+          title: 'Software Engineer',
+          coordinates: SAN_DIEGO_OFFICE,
+          locationLabel: 'San Diego, San Diego County',
+          applyUrl: 'https://example.com/apply/1',
+        }),
+        job({
+          companyName: '  Leidos  ', // stray whitespace
+          title: 'Full Stack Developer',
+          applyUrl: 'https://example.com/apply/2',
+        }),
+        job({
+          companyName: 'LEIDOS', // different casing
+          title: 'Backend Engineer',
+          applyUrl: 'https://example.com/apply/3',
+        }),
+      ],
+      { origin: ORIGIN, rangeMiles: 25, titleFilter: 'Software Developer' },
+    );
+
+    expect(companies).toHaveLength(1);
+    expect(companies[0]!.name).toBe('Leidos'); // first-seen display name, not lowercased
+    expect(companies[0]!.matchedJobs).toHaveLength(3);
+  });
 });
