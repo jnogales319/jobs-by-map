@@ -130,15 +130,25 @@ function normalizeCompanyKey(companyName: string): string {
   return companyName.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
+// Offices within this distance of an already-accepted one are treated as
+// the same physical location. Adzuna has been empirically confirmed to
+// return bit-identical area-centroid coordinates for same-area postings
+// (§3.1a), so exact-equality dedup has worked in practice — this is
+// hardening against near-but-not-exact duplicates (e.g. a slightly
+// different centroid from a provider update) using the distance math we
+// already have, rather than a separate ad hoc mechanism.
+const OFFICE_DEDUPE_EPSILON_MILES = 0.1;
+
 function dedupeByCoordinates<T extends Coordinates>(candidates: T[]): T[] {
-  const seen = new Set<string>();
   const result: T[] = [];
 
   for (const candidate of candidates) {
-    const key = `${candidate.latitude},${candidate.longitude}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(candidate);
+    const isDuplicate = result.some(
+      (accepted) => distanceInMiles(accepted, candidate) <= OFFICE_DEDUPE_EPSILON_MILES,
+    );
+    if (!isDuplicate) {
+      result.push(candidate);
+    }
   }
 
   return result;

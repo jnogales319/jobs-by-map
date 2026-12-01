@@ -226,4 +226,56 @@ describe('groupIntoCompanies', () => {
     expect(companies[0]!.name).toBe('Leidos'); // first-seen display name, not lowercased
     expect(companies[0]!.matchedJobs).toHaveLength(3);
   });
+
+  it('dedupes offices within a small epsilon, not just bit-identical coordinates', () => {
+    // ~0.03mi from SAN_DIEGO_OFFICE — near-duplicate, not exact.
+    const NEARLY_SAME_OFFICE = { latitude: 32.7273, longitude: -117.164709 };
+
+    const companies = groupIntoCompanies(
+      [
+        job({
+          companyName: 'Leidos',
+          coordinates: SAN_DIEGO_OFFICE,
+          locationLabel: 'San Diego, San Diego County',
+          applyUrl: 'https://example.com/apply/1',
+        }),
+        job({
+          companyName: 'Leidos',
+          coordinates: NEARLY_SAME_OFFICE,
+          locationLabel: 'San Diego, San Diego County',
+          applyUrl: 'https://example.com/apply/2',
+        }),
+      ],
+      { origin: ORIGIN, rangeMiles: 25, titleFilter: 'Software Developer' },
+    );
+
+    expect(companies).toHaveLength(1);
+    expect(companies[0]!.offices).toHaveLength(1);
+  });
+
+  it('keeps genuinely distinct offices (more than the epsilon apart) separate', () => {
+    // ~1.4mi from SAN_DIEGO_OFFICE — clearly a different office.
+    const DISTINCT_NEARBY_OFFICE = { latitude: 32.747, longitude: -117.164709 };
+
+    const companies = groupIntoCompanies(
+      [
+        job({
+          companyName: 'Leidos',
+          coordinates: SAN_DIEGO_OFFICE,
+          locationLabel: 'San Diego, San Diego County',
+          applyUrl: 'https://example.com/apply/1',
+        }),
+        job({
+          companyName: 'Leidos',
+          coordinates: DISTINCT_NEARBY_OFFICE,
+          locationLabel: 'Downtown San Diego',
+          applyUrl: 'https://example.com/apply/2',
+        }),
+      ],
+      { origin: ORIGIN, rangeMiles: 25, titleFilter: 'Software Developer' },
+    );
+
+    expect(companies).toHaveLength(1);
+    expect(companies[0]!.offices).toHaveLength(2);
+  });
 });
