@@ -108,11 +108,12 @@ guarantee in v1 — "sort by date posted" is a future nice-to-have, not a v1 com
 
 ## 4. Inputs
 
-| Input            | Required              | Notes                                                                      |
-| ---------------- | --------------------- | -------------------------------------------------------------------------- |
-| Location         | Yes                   | Address, city, or ZIP — any precision down to city-level. US only for now. |
-| Range            | No, defaults to 25 mi |                                                                            |
-| Job title filter | Yes                   | Free text; matched by intent, not exact string (see §5).                   |
+| Input                             | Required                | Notes                                                                                                                          |
+| --------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Location                          | Yes                     | Address, city, or ZIP — any precision down to city-level. US only for now.                                                     |
+| Range                             | No, defaults to 25 mi   |                                                                                                                                |
+| Job title filter                  | Yes                     | Free text; matched by intent, not exact string (see §5).                                                                       |
+| Exclude defense/DoD/military jobs | No, defaults to **off** | Best-effort heuristic, not a guarantee — see §7's "Defense/DoD/military exclusion" for exactly what it does and doesn't catch. |
 
 ## 5. Title relevance matching
 
@@ -258,6 +259,42 @@ precise matching logic even though both live in the same cluster definition.
     returning later the same day still sees newly posted roles.
 - **Company/ATS registry data** (if/when ATS adapters are added): a JSON file checked into the
   repo — doesn't require a database.
+- **Defense/DoD/military exclusion** (optional, default **off** — §4). San Diego has a heavy
+  defense-contractor presence (Raytheon, Leidos, Northrop Grumman, BAE Systems, L3Harris, General
+  Dynamics NASSCO, plus less-obvious staffing/subcontractor names like Alutiiq and Prodigy One
+  seen in real local test data), so this is a real, requested filter, not hypothetical.
+  - **Can Adzuna do this alone? Investigated, concretely: no.** There's no employer-exclude
+    param documented or found. There's no dedicated "defense" category in Adzuna's category
+    taxonomy — the standard category list (accounting-finance, it-jobs, engineering,
+    trade-construction, healthcare-nursing, etc., confirmed against Adzuna's own category docs)
+    has nothing defense-specific; `it-jobs`/`engineering-jobs` are the closest fits but aren't
+    defense-specific either. `what_exclude` exists and (confirmed empirically, same live call as
+    the `what_or` verification above) does full-text exclusion — a test excluding "remote" found
+    it in 0/50 results' titles **and** descriptions, consistent with Adzuna's own docs language
+    ("exclude any ads that contain the keyword"). But `what_exclude` alone would still miss
+    defense-adjacent work at companies that don't say "defense"/"military" in the posting text,
+    and its behavior with _multiple_ space-separated terms (AND vs. OR vs. phrase) wasn't
+    verified — so v1 does **not** wire `what_exclude` into the Adzuna request at all, rather than
+    guess at unverified semantics. A single well-chosen keyword passed to `what_exclude` as a
+    coarse assist is a reasonable future enhancement once that's actually confirmed; not pursued
+    now.
+  - **So this is entirely local**, implemented in `packages/server/src/search/defenseFilter.ts`,
+    combining two signals (same shape as workArrangement.ts's existing text-derived signal):
+    1. A small, **explicitly incomplete** company-name denylist for the obvious primes plus a
+       couple of less-obvious names from real local data. Any posting at a denylisted company is
+       excluded by company affiliation — not just postings whose own text mentions defense work.
+    2. A keyword heuristic over title+description (security/secret clearance, DoD, classified,
+       military, defense contractor) for companies not on the denylist.
+  - Applied to the candidate job list itself, before office-grouping — a defense-only posting
+    never counts as office-evidence either, but a company with both defense and non-defense local
+    postings still qualifies on its non-defense one(s); its defense postings just don't appear.
+  - **Honest limitation, stated in the UI copy too:** this is best-effort, not a guarantee. The
+    denylist is inherently incomplete (it cannot enumerate every defense-industry employer or
+    subcontractor). The keyword heuristic can have false negatives (defense work described
+    without any of these words) and false positives (e.g. a building/facilities "security
+    clearance" requirement unrelated to defense work, or a cybersecurity role that happens to
+    mention a clearance-adjacent term) — pinned as an accepted trade-off in
+    `defenseFilter.test.ts`, not something future-fixed.
 
 ## 8. Engineering practices
 
@@ -332,6 +369,7 @@ precise matching logic even though both live in the same cluster definition.
 | Title matcher implementation         | One small curated alias cluster (software engineer/developer/SWE/...) plus a short negative list; substring fallback for anything outside a curated cluster                                                                                                                                                                        | Matches §5's deterministic design as specified; kept intentionally small rather than pre-curating every discipline — real usage will surface which other clusters are worth adding.                                                                                                                                                                                                                                                                                                                                                                                               |
 | Office qualification scope           | Evaluated over all of a company's jobs in the result set, not just title-matching ones — but a company is still excluded if its `matchedJobs` ends up empty                                                                                                                                                                        | Office existence is a location fact independent of which specific posting states it (§3.1), but a row with zero matched jobs has nothing to show for the query (§1) — both a qualifying office and at least one matched job are required.                                                                                                                                                                                                                                                                                                                                         |
 | Careers-page URL                     | First matched job's own apply URL, used as a stand-in                                                                                                                                                                                                                                                                              | Adzuna has no canonical careers-page field; a real lookup (deriving a domain and guessing a path) is out of scope for v1 — a known, flagged-in-code simplification, not a permanent answer.                                                                                                                                                                                                                                                                                                                                                                                       |
+| Defense/DoD/military exclusion       | Entirely local (company denylist + text keyword heuristic), optional, default off; `what_exclude` investigated but not wired in                                                                                                                                                                                                    | Confirmed no employer-exclude param and no defense category exist on Adzuna's side; `what_exclude` alone would miss defense-adjacent companies that don't name it in the text, and its multi-term semantics weren't verified. Our own code has to be authoritative here, not Adzuna.                                                                                                                                                                                                                                                                                              |
 
 ## 12. Open items to confirm before/at scaffold time
 
