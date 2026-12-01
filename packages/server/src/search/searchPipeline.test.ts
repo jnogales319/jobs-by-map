@@ -22,11 +22,19 @@ function adzunaJob(overrides: Record<string, unknown> = {}) {
  * resolving to San Diego, CA) and the Adzuna search call, recording every
  * Adzuna request URL so tests can assert on params actually sent. No live
  * network — docs/SPEC.md §8.
+ *
+ * `page1Results` answers page 1 (and every page, unless overridden via
+ * `options.pages`). `options.totalCount` overrides the reported `count`
+ * (defaults to `page1Results.length`) — needed to simulate "more pages
+ * exist" for load-more tests. `options.pages` maps an explicit page number
+ * to its own result set, for tests where different pages must return
+ * different jobs.
  */
 function stubNetwork(
-  adzunaResults: ReturnType<typeof adzunaJob>[],
+  page1Results: ReturnType<typeof adzunaJob>[],
   adzunaDelayMs = 0,
   nominatimDelayMs = 0,
+  options: { totalCount?: number; pages?: Record<number, ReturnType<typeof adzunaJob>[]> } = {},
 ) {
   const adzunaCalls: URL[] = [];
 
@@ -50,11 +58,14 @@ function stubNetwork(
       if (adzunaDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, adzunaDelayMs));
       }
+      const pageMatch = /\/search\/(\d+)/.exec(url.pathname);
+      const page = pageMatch ? Number(pageMatch[1]) : 1;
+      const results = options.pages?.[page] ?? (page === 1 ? page1Results : []);
       return {
         ok: true,
         status: 200,
         statusText: 'OK',
-        json: async () => ({ count: adzunaResults.length, results: adzunaResults }),
+        json: async () => ({ count: options.totalCount ?? page1Results.length, results }),
       } as Response;
     }
 
@@ -365,5 +376,186 @@ describe('runSearch — excludeDefense (docs/SPEC.md §7)', () => {
 
     expect(result.companies).toHaveLength(1);
     expect(result.companies[0]!.name).toBe('Some Startup');
+  });
+});
+
+describe('runSearch — pagination / "load more" (docs/SPEC.md §7)', () => {
+  beforeEach(() => {
+    clearGeocodeCacheForTests();
+    clearAdzunaCacheForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("reports hasMore: true when Adzuna's totalCount exceeds what has been fetched", async () => {
+    stubNetwork([adzunaJob()], 0, 0, { totalCount: 120 });
+
+    const result = await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.hasMore).toBe(true);
+  });
+
+  it('reports hasMore: false when totalCount is already fully covered by page 1', async () => {
+    stubNetwork([adzunaJob()], 0, 0, { totalCount: 1 });
+
+    const result = await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.hasMore).toBe(false);
+  });
+
+  it('page 2 fetches specifically Adzuna page 2 (not page 1 again) with the same where/distance/what_or', async () => {
+    const { adzunaCalls } = stubNetwork(
+      [adzunaJob({ company: { display_name: 'Leidos' } })],
+      0,
+      0,
+      {
+        totalCount: 120,
+        pages: {
+          2: [
+            adzunaJob({
+              company: { display_name: 'PageTwoCo' },
+              redirect_url: 'https://example.com/apply/2',
+            }),
+          ],
+        },
+      },
+    );
+
+    const query = { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' };
+    await runSearch(query, FAKE_CREDENTIALS, 1);
+    await runSearch(query, FAKE_CREDENTIALS, 2);
+
+    expect(adzunaCalls).toHaveLength(2);
+    expect(adzunaCalls[0]!.pathname).toContain('/search/1');
+    expect(adzunaCalls[1]!.pathname).toContain('/search/2');
+    // Same where/distance/what_or on both requests.
+    for (const call of adzunaCalls) {
+      expect(call.searchParams.get('where')).toBe('San Diego, CA');
+      expect(call.searchParams.get('distance')).toBe('50');
+      expect(call.searchParams.get('what_or')).toBe('software developer engineer swe programmer');
+    }
+  });
+
+  it("page 2 appends to page 1's jobs — companies from both pages are present", async () => {
+    const { adzunaCalls } = stubNetwork(
+      [adzunaJob({ company: { display_name: 'Leidos' } })],
+      0,
+      0,
+      {
+        totalCount: 120,
+        pages: {
+          2: [
+            adzunaJob({
+              company: { display_name: 'PageTwoCo' },
+              redirect_url: 'https://example.com/apply/2',
+            }),
+          ],
+        },
+      },
+    );
+
+    const query = { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' };
+    await runSearch(query, FAKE_CREDENTIALS, 1);
+    const result = await runSearch(query, FAKE_CREDENTIALS, 2);
+
+    expect(adzunaCalls).toHaveLength(2);
+    expect(result.companies.map((c) => c.name).sort()).toEqual(['Leidos', 'PageTwoCo']);
+  });
+
+  it('requesting a page already covered by an accumulated multi-page cache does not refetch', async () => {
+    const { adzunaCalls } = stubNetwork(
+      [adzunaJob({ company: { display_name: 'Leidos' } })],
+      0,
+      0,
+      {
+        totalCount: 120,
+        pages: {
+          2: [
+            adzunaJob({
+              company: { display_name: 'PageTwoCo' },
+              redirect_url: 'https://example.com/apply/2',
+            }),
+          ],
+        },
+      },
+    );
+
+    const query = { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' };
+    await runSearch(query, FAKE_CREDENTIALS, 1);
+    await runSearch(query, FAKE_CREDENTIALS, 2);
+    expect(adzunaCalls).toHaveLength(2);
+
+    // Re-requesting page 1 (or page 2) after page 2 is already cached reuses
+    // the accumulated entry — no new Adzuna call, and both companies still
+    // show up since the full accumulated job set is always re-grouped.
+    const result = await runSearch(query, FAKE_CREDENTIALS, 1);
+    expect(adzunaCalls).toHaveLength(2);
+    expect(result.companies.map((c) => c.name).sort()).toEqual(['Leidos', 'PageTwoCo']);
+  });
+
+  it('does not fetch another page when no more exist, per totalCount', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()], 0, 0, { totalCount: 1 });
+
+    const query = { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' };
+    const first = await runSearch(query, FAKE_CREDENTIALS, 1);
+    expect(first.hasMore).toBe(false);
+
+    // Asking for "page 2" when there's nothing more should be a no-op, not
+    // a wasted Adzuna call — the design explicitly calls for checking
+    // hasMorePages before fetching.
+    const second = await runSearch(query, FAKE_CREDENTIALS, 2);
+    expect(adzunaCalls).toHaveLength(1);
+    expect(second.hasMore).toBe(false);
+  });
+
+  it('a widened ceiling discards previously accumulated pages and starts fresh at page 1', async () => {
+    const { adzunaCalls } = stubNetwork(
+      [adzunaJob({ company: { display_name: 'Leidos' } })],
+      0,
+      0,
+      {
+        totalCount: 120,
+        pages: {
+          2: [
+            adzunaJob({
+              company: { display_name: 'PageTwoCo' },
+              redirect_url: 'https://example.com/apply/2',
+            }),
+          ],
+        },
+      },
+    );
+
+    const narrowQuery = {
+      location: 'San Diego, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    await runSearch(narrowQuery, FAKE_CREDENTIALS, 1);
+    await runSearch(narrowQuery, FAKE_CREDENTIALS, 2); // accumulate page 2 too
+    expect(adzunaCalls).toHaveLength(2);
+
+    // A wider range exceeds the cached 50mi ceiling — must refetch fresh at
+    // page 1, not append to the old (now-stale) accumulated pages.
+    const widerQuery = {
+      location: 'San Diego, CA',
+      rangeMiles: 80,
+      titleFilter: 'Software Developer',
+    };
+    const result = await runSearch(widerQuery, FAKE_CREDENTIALS, 1);
+
+    expect(adzunaCalls).toHaveLength(3);
+    expect(adzunaCalls[2]!.pathname).toContain('/search/1');
+    expect(adzunaCalls[2]!.searchParams.get('distance')).toBe('80');
+    // PageTwoCo came from the discarded generation — gone now.
+    expect(result.companies.map((c) => c.name)).toEqual(['Leidos']);
   });
 });
