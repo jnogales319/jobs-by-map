@@ -56,3 +56,18 @@ describe('matchesTitleFilter — filters outside the curated clusters', () => {
     expect(matchesTitleFilter('PRODUCT-MANAGER (Remote)', 'product manager')).toBe(true);
   });
 });
+
+describe('matchesTitleFilter — a titleFilter that is pure noise', () => {
+  // A filter that normalizes to '' (seniority/work-arrangement words only)
+  // must not fall into the substring fallback — `''.includes('')` is always
+  // true in JS, which would make a contentless filter match every job
+  // instead of none.
+  it.each(['Remote', 'Senior', 'Hybrid', 'Contract', 'Senior Remote'])(
+    'matches nothing for filter "%s"',
+    (titleFilter) => {
+      expect(matchesTitleFilter('Software Engineer', titleFilter)).toBe(false);
+      expect(matchesTitleFilter('Registered Nurse', titleFilter)).toBe(false);
+      expect(matchesTitleFilter('', titleFilter)).toBe(false);
+    },
+  );
+});
