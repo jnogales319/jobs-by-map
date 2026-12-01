@@ -1,7 +1,18 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App.tsx';
+
+// Stubbed so the map's `center` prop is directly assertable (DEFAULT_CENTER
+// vs. a result-derived center) without depending on react-leaflet/jsdom
+// internals — none of these tests need the real map rendering.
+vi.mock('./components/ResultsMap.tsx', () => ({
+  ResultsMap: ({ center }: { center: { latitude: number; longitude: number } }) => (
+    <div data-testid="map-center">{`${center.latitude},${center.longitude}`}</div>
+  ),
+}));
+
+const DEFAULT_CENTER = { latitude: 32.7157, longitude: -117.1611 };
 
 const SAMPLE_RESULT = {
   query: { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
@@ -30,18 +41,6 @@ const SAMPLE_RESULT = {
 
 describe('App', () => {
   const originalFetch = globalThis.fetch;
-
-  beforeEach(() => {
-    // jsdom has no ResizeObserver, which Leaflet's MapContainer needs.
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-  });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
@@ -96,5 +95,35 @@ describe('App', () => {
       expect(screen.getByRole('status')).toHaveTextContent(/could not find a location/i);
     });
     expect(screen.getByRole('button', { name: /^search$/i })).toBeEnabled();
+  });
+
+  it('resets the map center on a failed search, instead of leaving it on a stale prior location', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      json: async () => SAMPLE_RESULT,
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    // First, a successful search recenters the map on the result's office.
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByTestId('map-center')).toHaveTextContent('32.773978,-117.136851');
+    });
+
+    // Then a failing search should reset it back to the default, not leave
+    // it pointed at the now-stale prior location with no markers.
+    globalThis.fetch = vi.fn().mockResolvedValueOnce({
+      ok: false,
+      json: async () => ({ error: 'Could not find a location matching "asdf"' }),
+    }) as unknown as typeof fetch;
+
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByTestId('map-center')).toHaveTextContent(
+        `${DEFAULT_CENTER.latitude},${DEFAULT_CENTER.longitude}`,
+      );
+    });
   });
 });
