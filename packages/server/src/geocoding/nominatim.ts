@@ -1,5 +1,4 @@
 import type { Coordinates } from '@jobs-by-map/shared';
-import { TtlCache } from '../cache/ttlCache.js';
 
 /**
  * Geocodes the *query* location (not job postings — the Adzuna adapter
@@ -20,12 +19,12 @@ import { TtlCache } from '../cache/ttlCache.js';
 const NOMINATIM_URL = 'https://nominatim.openstreetmap.org/search';
 const USER_AGENT = 'jobs-by-map (personal project)';
 
-// No TTL — a location string's coordinates don't change. Capped only by
-// process lifetime, same as the rest of v1's "in-process, no database"
-// caching posture (docs/SPEC.md §7).
-const GEOCODE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h, generous but not infinite
-
-const geocodeCache = new TtlCache<Coordinates>(GEOCODE_CACHE_TTL_MS);
+// Deliberately a plain Map, not a TtlCache: a location string's coordinates
+// don't change, so per docs/SPEC.md §7 this cache has no expiry at all — it
+// just lives for the process's lifetime. This is intentional, not an
+// oversight (an earlier version of this cache had a 24h TTL; that was wrong
+// per the spec and has been removed).
+const geocodeCache = new Map<string, Coordinates>();
 
 interface NominatimResult {
   lat: string;
