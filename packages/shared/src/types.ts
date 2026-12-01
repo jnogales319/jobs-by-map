@@ -49,6 +49,14 @@ export interface SearchQuery {
   /** Miles. Defaults to 25 per docs/SPEC.md §4. */
   rangeMiles: number;
   titleFilter: string;
+  /**
+   * Optional, defaults to false/unset. Best-effort filter excluding
+   * defense/DoD/military-related jobs — a company-name denylist plus a
+   * text keyword heuristic (docs/SPEC.md §7), not a guarantee: the denylist
+   * is inherently incomplete, and the keyword heuristic can have false
+   * positives/negatives.
+   */
+  excludeDefense?: boolean;
 }
 
 export interface SearchResult {
