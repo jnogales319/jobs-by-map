@@ -1,0 +1,242 @@
+# Jobs By Map — Specification v0.1
+
+Status: **Approved. Scaffold in place** (npm workspaces: `shared`/`server`/`web`/`e2e`); the
+search pipeline itself is not yet implemented — see the root `README.md` "Current state" section.
+
+## 1. Overview
+
+A web app that takes **location**, **range**, and a **job title filter**, and returns matching
+**companies** — not raw job postings — as pins on a map and rows in a side-by-side list. Each row
+carries company name, distance, careers page, and the specific job postings that matched the
+filter.
+
+## 2. Intent
+
+Primary use case: find software development jobs (remote or in-person) near the user's home,
+anchored on real company locations rather than on where a posting happens to say "remote." Initial
+usage is personal, U.S.-only, centered on San Diego, CA.
+
+## 3. Domain model
+
+```
+Company
+  - name
+  - careersPageUrl
+  - offices: Office[]          // only offices that qualified for this query
+  - matchedJobs: JobPosting[]  // flat list — see §3.2, not attributed per office
+  - distance: number           // distance to the NEAREST qualifying office
+
+Office
+  - locationLabel (e.g. "San Diego, CA")
+  - coordinates (lat/lng)
+  - distance: number           // from query location
+
+JobPosting
+  - title
+  - remote: boolean | "hybrid" | "onsite" | "unknown"
+  - applyUrl
+  - postedDate?: string        // best-effort, frequently unavailable — see §3.3
+```
+
+### 3.1 Office-qualification rule (the core matching logic)
+
+A company appears in results if it has **at least one office within range of the query
+location**, regardless of whether any of its job postings are remote-eligible.
+
+- A posting with a concrete city/state in its location field is treated as evidence of an
+  office there — **whether or not that specific posting is remote-eligible.** A fully
+  remote-eligible role still has a home-base office, and that's what's being matched against the
+  query.
+- A posting with no city (e.g. "Remote," "Remote (US)") contributes no office evidence.
+- If **every** posting at a company is untagged "Remote" with no city anywhere, the company has
+  no determinable office and is correctly excluded — e.g. a Seattle-only company should not
+  surface for a San Diego query merely because it offers remote work.
+- Conversely, a company with a real San Diego office surfaces for a San Diego query even if 100%
+  of its current postings are remote-eligible.
+
+**Known v1 gap:** a "remote-first" company that tags _every_ requisition "Remote - US" with zero
+city tagging anywhere is invisible to this logic even if it has a real, physical San Diego office
+— there is no signal in the job-posting data to find it. Closing this requires a separate
+company/office directory (e.g. a curated list, or a data provider like Clearbit) layered on top.
+Explicitly deferred — not a v1 blocker, but a known blind spot to disclose if this ships for
+other users.
+
+#### 3.1a Empirically confirmed against a live Adzuna key (not just docs)
+
+Tested with real San Diego software-engineer queries. The schema is as documented
+(`location.display_name`, `location.area`, `latitude`/`longitude`, `created`, `redirect_url`,
+`company.display_name`), and the `distance` param (miles) is genuinely respected — tightening or
+widening it measurably changed the result count (5mi → 900, default/no param → 913, 25mi → 1,137
+matches for "software engineer" near San Diego).
+
+**But the lat/long fields are area centroids, not per-listing geocodes.** Across 20 distinct
+results from 20 different companies, only **two distinct coordinate pairs** appeared — every
+"San Diego, San Diego County" result (Leidos, AeroVironment, BAE Systems, Northrop Grumman,
+ServiceNow, L3Harris, Noblis, among others) shared the identical pair. Worse, one listing's
+geocoding was simply wrong: a Raytheon posting tagged `location: "San Diego, San Diego County"`
+had its own description text read _"Location: US-AZ-TUCSON-801..."_ — the job is in Tucson, AZ;
+the location field is not reliable at the individual-posting level.
+
+This doesn't break §3.1's company-level qualification logic (Raytheon's real San Diego presence
+is genuine, so that specific mis-tag doesn't cause a false company inclusion), but it does
+confirm — empirically, not just as a theoretical caveat — that **distance is city/area-level
+precision at best, and individual postings can be flatly mis-located.** The UI should present
+distance as approximate, not implied-GPS-accurate. Also confirmed: Adzuna has no native remote
+filter (`what=remote software engineer` returned 0 results) — "Adzuna reports where a job sits,
+never how it's worked" — so the remote/hybrid/onsite badge must come from text-parsing the
+title/description, as already planned in §6.
+
+### 3.2 Why jobs aren't nested per office
+
+Originally considered nesting `office → jobs`. Rejected: individual job postings very often don't
+specify which physical office they belong to (especially once a role is tagged
+hybrid/remote-eligible), so that attribution is frequently impossible to make reliably. Instead:
+
+- A company with multiple qualifying offices still renders as **one row**, not one row per
+  office.
+- Its `matchedJobs` list is flat — jobs aren't claimed to belong to a specific one of the
+  company's qualifying offices unless the data actually says so.
+- The map may show **multiple pins** for that one company (one per qualifying office).
+  Hovering the single list row highlights _all_ of that company's qualifying pins together.
+
+### 3.3 Posted date is best-effort only
+
+Many sources (especially outside dedicated job boards) don't expose a reliable posted date.
+`postedDate` is optional and shown when present, but is **not** relied on as a sort/filter
+guarantee in v1 — "sort by date posted" is a future nice-to-have, not a v1 commitment.
+
+## 4. Inputs
+
+| Input            | Required              | Notes                                                                      |
+| ---------------- | --------------------- | -------------------------------------------------------------------------- |
+| Location         | Yes                   | Address, city, or ZIP — any precision down to city-level. US only for now. |
+| Range            | No, defaults to 25 mi |                                                                            |
+| Job title filter | Yes                   | Free text; matched by intent, not exact string (see §5).                   |
+
+## 5. Title relevance matching
+
+Deterministic, staged approach — no ML/LLM dependency for v1:
+
+1. **Normalize** — lowercase, strip seniority/location noise tokens.
+2. **Alias table** — synonym clustering (e.g. `software engineer / developer / SWE / programmer
+/ full-stack engineer` all satisfy a "Software Developer" filter).
+3. **Negative list** — explicit exclusions that share vocabulary but aren't the same discipline
+   (`sales engineer`, `solutions architect`, `engineering manager`, `recruiter`), plus an optional
+   exclusion of intern/contract postings.
+4. Seniority is modeled as an **independent axis** from discipline, so a future "exclude
+   senior-only" filter doesn't require touching the discipline matcher.
+
+The alias/negative tables are built as a small curated dataset with paired test fixtures (real
+title → expected match/no-match), so matcher changes are regression-tested, not vibes-checked.
+Embedding similarity or an LLM reranker are explicitly future upgrades (§10), swapped in once the
+fixture set shows the deterministic matcher's ceiling.
+
+## 6. Output / UI
+
+- **Map + list, side-by-side.** Hovering a list row highlights its office pin(s) on the map, and
+  vice versa.
+- List columns: company name, distance (to nearest qualifying office), careers page link,
+  expandable matched-jobs sub-list (title, remote/hybrid/onsite badge, apply link).
+- Distance is displayed as **approximate** (e.g. "~4 mi"), not implied-precise — confirmed by
+  testing that provider geocoding is city/area-centroid level, occasionally mis-tagged (§3.1a).
+- Default sort: distance. Also sortable by company name.
+- Distance buckets (0–5/5–10/etc.) are **derived from the active range**, not a fixed ladder —
+  deferred to post-v1 regardless (see §9).
+- No separate "remote" section/toggle: remote-eligibility is a per-job badge, not a filtering
+  axis — a remote job simply rides along under whichever qualifying office anchored the company
+  into the results.
+- Shareable state: search parameters encoded in the URL query string (no accounts needed to get
+  "save/share a search" for free).
+
+## 7. Architecture
+
+- **Frontend:** TypeScript + React (Vite), map library TBD at scaffold time (Leaflet/MapLibre —
+  avoid a paid-key dependency for a personal-use v1).
+- **Backend:** TypeScript (Node), required because API keys/secrets can't live in the browser and
+  providers won't grant CORS to a browser-side caller. Shared types between matcher logic and UI
+  live in a common package.
+- **Data source, v1:** aggregator-first. Default pick: **Adzuna's API** (US coverage, built-in
+  radius search, posting-level location strings usable as office-evidence per §3.1). Swappable —
+  flag now if you have a preferred provider/key already.
+  - "Stepping through a company's own careers page" was the original framing but is a _means_,
+    not a requirement — the actual goal is "return companies with current openings matching the
+    filter." Direct ATS adapters (Greenhouse/Lever/Ashby expose structured public job boards) are
+    a quality upgrade to layer in later, not a v1 blocker.
+  - **Validated against a real local employer sample, not assumed:** probed 20 companies pulled
+    from Tech San Diego's regional directory (402 listings total, only reliably sampled the first
+    20 without a headless browser) against Greenhouse/Lever/Ashby's public APIs plus each
+    company's own careers page. Result: **2/20 (10%)** hit an easy structured ATS API (Drata on
+    Ashby, Netradyne on Greenhouse); **3/20 (15%)** run enterprise HR suites with no comparable
+    public API (Dexcom on Eightfold/SuccessFactors; Flock Freight and HM Electronics on UKG);
+    the remaining **15/20 (75%)** showed no detectable ATS signature from a static fetch. This
+    confirms ATS adapters would cover only a small slice of a representative local directory —
+    the reason aggregator-first stays the primary source, with ATS adapters as a later
+    enrichment for the subset where it's actually easy, not a primary strategy.
+  - Explicitly avoided: scraping LinkedIn/Indeed directly — against terms of service and hostile
+    to automation; not worth the fragility for a dual-use win that aggregator APIs already cover.
+- **Caching, v1:** in-process TTL cache (keyed on provider+location+radius+title) plus a geocode
+  cache. No database. This is v1 infrastructure (not deferred) — without it, every identical query
+  re-fans-out to every provider call during normal day-to-day dev/use.
+- **Company/ATS registry data** (if/when ATS adapters are added): a JSON file checked into the
+  repo — doesn't require a database.
+
+## 8. Engineering practices
+
+- Conventional commits; atomic commits pairing logic with its tests.
+- GitHub as source control.
+- Testing: unit tests with fixtures for matcher logic and geo/distance math; adapter tests against
+  recorded provider responses (no live-network tests in CI); one Playwright end-to-end happy path.
+  No arbitrary coverage-percentage gate.
+- Accessibility: WCAG 2.2 AA target. The **list is the accessible source of truth**; the map is a
+  visual enhancement layered on top. Every map interaction (hover-highlight, click-select) has a
+  keyboard/focus-driven list equivalent. `axe` wired into the Playwright run so this is enforced,
+  not aspirational.
+
+## 9. Explicitly cut from v1 (cheap to add later, teach nothing about core viability now)
+
+- Distance buckets / categorization.
+- Address-level geocoding precision (city-level is accepted as the practical ceiling given
+  posting data).
+- Sort by posted date (data too unreliable to commit to).
+- Persisted/shared caching across users, any database, auth.
+- Commute-time-based distance (traffic-aware "minutes away").
+
+## 10. Future extensions (post-v1, order not committed)
+
+- Direct ATS adapters (Greenhouse/Lever/Ashby/SmartRecruiters/Workable) for office-attributable,
+  higher-quality data than aggregator postings.
+- A curated or purchased company/office directory, to close the "remote-first, no city tagged"
+  blind spot in §3.1.
+- Embedding-similarity or LLM-reranker upgrade to the title matcher, once fixture results show the
+  deterministic matcher's ceiling.
+- Persisted cache; cache sharing across users in the same area, if/when this moves beyond personal
+  use.
+- Commute-time-based distance ("30 minutes without traffic" / "30 minutes in rush hour").
+- Multi-user hosting: auth, per-user saved searches, rate limiting. Nothing in v1 should assume a
+  single hardcoded user, even though v1 itself has only one.
+
+## 11. Decisions log
+
+| Decision                    | Resolution                                                                                | Why                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Row unit                    | Company, not job posting                                                                  | Map pins are places; a company row with nested jobs fits a map-first UI better than a job-per-row list.                                                                                                                                                                                                                                                                    |
+| Multi-office companies      | One row per company, flat job list                                                        | Job→office attribution usually isn't in the data; faking it would be misleading.                                                                                                                                                                                                                                                                                           |
+| Remote jobs                 | Included under whichever qualifying office anchors the company; no separate remote filter | Office _existence_ near the query is the filter; remote-eligibility is a job attribute, not a location signal.                                                                                                                                                                                                                                                             |
+| Office qualification signal | City-tagged job postings, not a remote flag                                               | It's the only location signal aggregator/ATS data reliably gives in v1.                                                                                                                                                                                                                                                                                                    |
+| Careers-page scraping       | Means, not requirement                                                                    | Aggregator-first satisfies the actual intent faster and more reliably; ATS adapters are a later quality layer.                                                                                                                                                                                                                                                             |
+| Posted date                 | Best-effort display only                                                                  | Frequently absent outside dedicated job boards; not safe as a sort guarantee.                                                                                                                                                                                                                                                                                              |
+| Caching                     | In v1, in-process only                                                                    | Needed for usable dev/day-to-day latency; persistence/sharing stay deferred.                                                                                                                                                                                                                                                                                               |
+| Backend language            | TypeScript                                                                                | Avoids a second toolchain; shared types with frontend; workload is I/O-bound fan-out, which Node handles fine.                                                                                                                                                                                                                                                             |
+| Hosting                     | Local/personal v1; architecture shouldn't preclude multi-user later                       | Stated as a soft future goal, not a current requirement.                                                                                                                                                                                                                                                                                                                   |
+| Geographic scope            | US-only, San Diego first                                                                  | Narrows geocoding and provider choice; avoids i18n address parsing for now.                                                                                                                                                                                                                                                                                                |
+| Package manager             | npm, with npm workspaces for the monorepo (frontend/backend/shared packages)              | User is familiar with npm; workspaces give shared types without adding Turborepo/Nx-level tooling the project doesn't need yet.                                                                                                                                                                                                                                            |
+| Data provider, confirmed    | Adzuna, kept as v1 default                                                                | Live-tested with a real key: schema and `distance` (miles) radius param both work as documented. Caveat found and accepted: lat/long are area-centroid precision, not per-listing, and can occasionally be mis-tagged (§3.1a) — judged acceptable since it doesn't break company-level qualification, only fine-grained distance precision, which was already cut from v1. |
+| ATS-adapter priority        | Confirmed secondary, not primary                                                          | Empirically tested 20 real local companies: only 2/20 (10%) had an easy structured ATS API; 15/20 showed none. Validates aggregator-first over a company-directory-first approach.                                                                                                                                                                                         |
+
+## 12. Open items to confirm before/at scaffold time
+
+- Map library choice (Leaflet vs MapLibre vs other) — no strong constraint yet, deferred to
+  scaffold time.
+- Whether to pursue full ATS coverage of Tech San Diego's 402-company directory (would need a
+  small headless-browser script, since the directory itself is a JS-rendered Salesforce widget) —
+  optional follow-up, not required for v1.
