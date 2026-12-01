@@ -20,8 +20,8 @@ function adzunaJob(overrides: Record<string, unknown> = {}) {
 /**
  * Stubs global.fetch to answer both the Nominatim geocode call (always
  * resolving to San Diego, CA) and the Adzuna search call, recording every
- * Adzuna request URL so tests can assert on the `distance` param actually
- * sent. No live network — docs/SPEC.md §8.
+ * Adzuna request URL so tests can assert on params actually sent. No live
+ * network — docs/SPEC.md §8.
  */
 function stubNetwork(adzunaResults: ReturnType<typeof adzunaJob>[]) {
   const adzunaCalls: URL[] = [];
@@ -68,7 +68,7 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
     vi.useRealTimers();
   });
 
-  it('fetches at the ceiling radius, not the requested range', async () => {
+  it('fetches at the ceiling radius with a single-page resultsPerPage, and without a `what` filter', async () => {
     const { adzunaCalls } = stubNetwork([adzunaJob()]);
 
     await runSearch(
@@ -78,9 +78,13 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
 
     expect(adzunaCalls).toHaveLength(1);
     expect(adzunaCalls[0]!.searchParams.get('distance')).toBe('50');
+    expect(adzunaCalls[0]!.searchParams.get('results_per_page')).toBe('50');
+    // Adzuna's own fuzzy text match must not pre-filter which jobs we ever
+    // see — that's titleMatcher.ts's job, applied downstream (docs/SPEC.md §7).
+    expect(adzunaCalls[0]!.searchParams.has('what')).toBe(false);
   });
 
-  it('caches by location+titleFilter only — a different rangeMiles reuses the cache', async () => {
+  it('caches by location only — different titleFilters and rangeMiles all reuse one fetch', async () => {
     const { adzunaCalls } = stubNetwork([adzunaJob()]);
 
     await runSearch(
@@ -88,11 +92,11 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
       FAKE_CREDENTIALS,
     );
     await runSearch(
-      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Product Manager' },
       FAKE_CREDENTIALS,
     );
     await runSearch(
-      { location: 'san diego, ca', rangeMiles: 40, titleFilter: 'software developer' },
+      { location: 'san diego, ca', rangeMiles: 40, titleFilter: 'SWE' },
       FAKE_CREDENTIALS,
     );
 
@@ -120,6 +124,17 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
 
     const result = await runSearch(
       { location: 'San Diego, CA', rangeMiles: 0.1, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(0);
+  });
+
+  it('applies the title matcher downstream, not via Adzuna — a non-matching title is excluded locally', async () => {
+    stubNetwork([adzunaJob({ title: 'Registered Nurse' })]);
+
+    const result = await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
       FAKE_CREDENTIALS,
     );
 

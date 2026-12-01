@@ -37,6 +37,12 @@ describe('buildAdzunaSearchUrl', () => {
     expect(withDistance).toContain('distance=25');
     expect(withoutDistance).not.toContain('distance=');
   });
+
+  it("omits `what` entirely when not provided — the search pipeline deliberately does not pass the user's titleFilter here (docs/SPEC.md §7)", () => {
+    const url = buildAdzunaSearchUrl({ where: 'San Diego' }, { appId: 'id', appKey: 'key' });
+
+    expect(url).not.toContain('what=');
+  });
 });
 
 describe('normalizeAdzunaResponse', () => {

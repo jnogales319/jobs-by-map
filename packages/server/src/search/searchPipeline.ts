@@ -40,19 +40,39 @@ const PROVIDER_CACHE_TTL_MS = 45 * 60 * 1000;
  */
 const DEFAULT_CEILING_RADIUS_MILES = 50;
 
+/**
+ * Single-page result size. Adzuna paginates, and we deliberately fetch only
+ * one page per cache miss rather than looping through pages — pagination
+ * means more Adzuna calls, which is real call-budget cost (a free-tier key
+ * has a hard cap on total calls), not just latency. 50 is chosen as a
+ * generous single-page size; it hasn't been verified against a live call as
+ * an actual Adzuna maximum (budget-constrained — see docs/SPEC.md §7), so
+ * this is a deliberate, documented estimate, not a measured ceiling.
+ *
+ * Known, accepted limitation: a dense metro's relevant postings can exceed
+ * one page, in which case this result set is a (recency-ordered, per
+ * Adzuna's default sort) sample, not a guaranteed-complete one. Tracked in
+ * docs/SPEC.md §9 as a cuttable-for-now feature (pagination), not silently
+ * ignored.
+ */
+const RESULTS_PER_PAGE = 50;
+
 interface CachedProviderResult {
   /** The radius this cache entry was actually fetched at. */
   ceilingRadiusMiles: number;
   result: NormalizedAdzunaSearch;
 }
 
-// Keyed on provider+location+title only (docs/SPEC.md §7) — NOT radius,
-// since the ceiling-radius strategy above means one cache entry can serve
-// any requested range up to its own ceilingRadiusMiles.
+// Keyed on provider+location ONLY (docs/SPEC.md §7) — not radius, and not
+// title either. Adzuna is no longer asked to pre-filter by title (see the
+// `what` comment in adapters/adzuna.ts) — discipline matching happens
+// entirely in titleMatcher.ts, applied fresh against the cached job set on
+// every call. One cache entry per location now serves every title filter a
+// user tries, on top of already serving every range up to its ceiling.
 const providerCache = new TtlCache<CachedProviderResult>(PROVIDER_CACHE_TTL_MS);
 
 function providerCacheKey(query: SearchQuery): string {
-  return `adzuna:${query.location.trim().toLowerCase()}:${query.titleFilter.trim().toLowerCase()}`;
+  return `adzuna:${query.location.trim().toLowerCase()}`;
 }
 
 /**
@@ -80,7 +100,7 @@ async function getProviderResult(
   );
 
   const result = await searchAdzuna(
-    { where: query.location, what: query.titleFilter, distanceMiles: ceilingRadiusMiles },
+    { where: query.location, distanceMiles: ceilingRadiusMiles, resultsPerPage: RESULTS_PER_PAGE },
     credentials,
   );
 

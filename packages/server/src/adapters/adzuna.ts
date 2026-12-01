@@ -23,7 +23,17 @@ export interface AdzunaCredentials {
 
 export interface AdzunaSearchParams {
   where: string;
-  what: string;
+  /**
+   * Free-text search term, ANDed against title/description by Adzuna.
+   * Optional and deliberately NOT set to the user's titleFilter by the
+   * search pipeline (docs/SPEC.md §7) — Adzuna's own fuzzy text match would
+   * pre-filter which jobs we ever see, before our own alias-cluster matcher
+   * (titleMatcher.ts) gets a chance to. That both defeats the point of
+   * having a curated matcher (a job titled only "SWE" might never come
+   * back) and can silently drop a company's only locally-posted job that's
+   * needed purely as office-evidence (§3.1) regardless of its title.
+   */
+  what?: string;
   /** Miles. Confirmed working empirically (§3.1a) — omit to use Adzuna's implicit default. */
   distanceMiles?: number;
   resultsPerPage?: number;
@@ -78,10 +88,12 @@ export function buildAdzunaSearchUrl(
   const url = new URL(ADZUNA_BASE_URL);
   url.searchParams.set('app_id', credentials.appId);
   url.searchParams.set('app_key', credentials.appKey);
-  url.searchParams.set('what', params.what);
   url.searchParams.set('where', params.where);
   url.searchParams.set('content-type', 'application/json');
 
+  if (params.what !== undefined) {
+    url.searchParams.set('what', params.what);
+  }
   if (params.distanceMiles !== undefined) {
     url.searchParams.set('distance', String(params.distanceMiles));
   }
