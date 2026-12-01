@@ -153,8 +153,13 @@ export async function runSearch(
   query: SearchQuery,
   credentials: AdzunaCredentials,
 ): Promise<SearchResult> {
-  const origin = await geocodeLocation(query.location);
-  const providerResult = await getProviderResult(query, credentials);
+  // Geocoding and the provider fetch are independent of each other — run
+  // them concurrently so the pipeline pays the max of the two round-trips,
+  // not their sum.
+  const [origin, providerResult] = await Promise.all([
+    geocodeLocation(query.location),
+    getProviderResult(query, credentials),
+  ]);
 
   // Enforce the *requested* range ourselves — the provider result may have
   // been fetched at a wider ceiling (cached from an earlier, larger-range

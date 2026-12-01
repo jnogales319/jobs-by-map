@@ -23,13 +23,20 @@ function adzunaJob(overrides: Record<string, unknown> = {}) {
  * Adzuna request URL so tests can assert on params actually sent. No live
  * network — docs/SPEC.md §8.
  */
-function stubNetwork(adzunaResults: ReturnType<typeof adzunaJob>[], adzunaDelayMs = 0) {
+function stubNetwork(
+  adzunaResults: ReturnType<typeof adzunaJob>[],
+  adzunaDelayMs = 0,
+  nominatimDelayMs = 0,
+) {
   const adzunaCalls: URL[] = [];
 
   global.fetch = vi.fn(async (input: string | URL | Request) => {
     const url = new URL(input.toString());
 
     if (url.hostname.includes('nominatim.openstreetmap.org')) {
+      if (nominatimDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, nominatimDelayMs));
+      }
       return {
         ok: true,
         status: 200,
@@ -231,5 +238,20 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
 
     expect(adzunaCalls).toHaveLength(2);
     expect(second.companies).toHaveLength(1);
+  });
+
+  it('runs geocoding and the provider fetch concurrently, not sequentially', async () => {
+    stubNetwork([adzunaJob()], 50, 50);
+
+    const start = Date.now();
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    const elapsedMs = Date.now() - start;
+
+    // Sequential would be ~100ms+; concurrent should be close to the slower
+    // of the two (~50ms). Generous margin for test-runner jitter.
+    expect(elapsedMs).toBeLessThan(90);
   });
 });
