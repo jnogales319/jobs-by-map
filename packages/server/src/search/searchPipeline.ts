@@ -6,6 +6,7 @@ import {
 } from '../adapters/adzuna.js';
 import { TtlCache } from '../cache/ttlCache.js';
 import { geocodeLocation } from '../geocoding/nominatim.js';
+import { normalizeKey } from '../util/normalizeKey.js';
 import { groupIntoCompanies } from './officeGrouping.js';
 
 /**
@@ -77,7 +78,7 @@ const providerCache = new TtlCache<CachedProviderResult>(PROVIDER_CACHE_TTL_MS);
 const pendingRequests = new Map<string, Promise<CachedProviderResult>>();
 
 function providerCacheKey(query: SearchQuery): string {
-  return `adzuna:${query.location.trim().toLowerCase()}`;
+  return `adzuna:${normalizeKey(query.location)}`;
 }
 
 async function fetchAndCache(

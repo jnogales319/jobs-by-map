@@ -1,4 +1,5 @@
 import type { Coordinates } from '@jobs-by-map/shared';
+import { normalizeKey } from '../util/normalizeKey.js';
 
 /**
  * Geocodes the *query* location (not job postings — the Adzuna adapter
@@ -38,10 +39,6 @@ export class GeocodeError extends Error {
   }
 }
 
-function cacheKey(location: string): string {
-  return location.trim().toLowerCase();
-}
-
 /**
  * Geocodes a free-text location string to coordinates. `fetchImpl` is
  * injectable so the caching behavior is unit-testable with a fake fetch
@@ -51,7 +48,7 @@ export async function geocodeLocation(
   location: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Coordinates> {
-  const key = cacheKey(location);
+  const key = normalizeKey(location);
   const cached = geocodeCache.get(key);
   if (cached) {
     return cached;
