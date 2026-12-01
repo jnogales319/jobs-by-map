@@ -57,4 +57,22 @@ describe('geocodeLocation', () => {
 
     await expect(geocodeLocation('San Diego, CA', fetchImpl)).rejects.toThrow(GeocodeError);
   });
+
+  it('never expires — coordinates for a location string don’t change (docs/SPEC.md §7)', async () => {
+    const fetchImpl = fakeFetch([{ lat: '32.7157', lon: '-117.1611' }]);
+
+    await geocodeLocation('San Diego, CA', fetchImpl);
+
+    vi.useFakeTimers();
+    try {
+      // Comfortably longer than the provider-response cache's TTL, and than
+      // any TTL this cache used to have — still should not re-fetch.
+      vi.advanceTimersByTime(1000 * 60 * 60 * 24 * 365);
+      await geocodeLocation('San Diego, CA', fetchImpl);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
 });
