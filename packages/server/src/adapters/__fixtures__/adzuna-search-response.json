@@ -1,0 +1,57 @@
+{
+  "count": 1137,
+  "mean": 151907.8,
+  "results": [
+    {
+      "__CLASS__": "Adzuna::API::Response::Job",
+      "id": "5959002953",
+      "title": "Software Engineer II - Test Solutions Center",
+      "created": "2026-11-09T04:22:48Z",
+      "redirect_url": "https://www.adzuna.com/land/ad/5959002953?se=sJsruSrt8RGcKPwAAL_ZKg",
+      "company": {
+        "__CLASS__": "Adzuna::API::Response::Company",
+        "display_name": "Raytheon"
+      },
+      "location": {
+        "__CLASS__": "Adzuna::API::Response::Location",
+        "area": ["US", "California", "San Diego County", "San Diego"],
+        "display_name": "San Diego, San Diego County"
+      },
+      "category": {
+        "__CLASS__": "Adzuna::API::Response::Category",
+        "tag": "it-jobs",
+        "label": "IT Jobs"
+      },
+      "salary_min": 129726.52,
+      "salary_max": 129726.52,
+      "salary_is_predicted": "1",
+      "latitude": 32.726967,
+      "longitude": -117.164709,
+      "description": "Job Description Date Posted: 2026-11-04\n Country: United States of America \n Location: US-AZ-TUCSON-801 ~ 1151 E Hermans Rd ~ BLDG 801 (External Site)..."
+    },
+    {
+      "__CLASS__": "Adzuna::API::Response::Job",
+      "id": "6001112233",
+      "title": "Senior Software Engineer",
+      "created": "2026-11-15T12:00:00Z",
+      "redirect_url": "https://www.adzuna.com/land/ad/6001112233?se=abc123",
+      "company": {
+        "__CLASS__": "Adzuna::API::Response::Company",
+        "display_name": "Leidos"
+      },
+      "location": {
+        "__CLASS__": "Adzuna::API::Response::Location",
+        "area": ["US", "California", "San Diego County", "San Diego"],
+        "display_name": "San Diego, San Diego County"
+      },
+      "category": {
+        "__CLASS__": "Adzuna::API::Response::Category",
+        "tag": "it-jobs",
+        "label": "IT Jobs"
+      },
+      "latitude": 32.773978,
+      "longitude": -117.136851,
+      "description": "Leidos is seeking a Senior Software Engineer to join our team in our San Diego facility, supporting the U.S. Navy's..."
+    }
+  ]
+}

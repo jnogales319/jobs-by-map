@@ -1,0 +1,133 @@
+import type { Coordinates } from '@jobs-by-map/shared';
+
+/**
+ * Adzuna adapter — see docs/SPEC.md §3.1a for what was empirically confirmed
+ * against a live key before this was written:
+ *  - the `distance` param (miles) is genuinely respected
+ *  - `latitude`/`longitude` are area-centroid precision, NOT per-listing —
+ *    treat distance as approximate, never implied-exact
+ *  - no native remote filter exists; work arrangement must come from parsing
+ *    title/description text (not done here — this adapter only normalizes
+ *    what Adzuna actually returns)
+ *
+ * Only the fields this app actually uses are typed below. Adzuna's responses
+ * carry more (salary, category, etc.) that we deliberately ignore for now.
+ */
+
+const ADZUNA_BASE_URL = 'https://api.adzuna.com/v1/api/jobs/us/search/1';
+
+export interface AdzunaCredentials {
+  appId: string;
+  appKey: string;
+}
+
+export interface AdzunaSearchParams {
+  where: string;
+  what: string;
+  /** Miles. Confirmed working empirically (§3.1a) — omit to use Adzuna's implicit default. */
+  distanceMiles?: number;
+  resultsPerPage?: number;
+}
+
+interface AdzunaRawJob {
+  title: string;
+  created?: string;
+  redirect_url: string;
+  company?: { display_name?: string };
+  location?: { display_name?: string; area?: string[] };
+  latitude?: number;
+  longitude?: number;
+}
+
+interface AdzunaRawResponse {
+  count: number;
+  results: AdzunaRawJob[];
+}
+
+/**
+ * A job result normalized to just what this app needs. Deliberately does NOT
+ * include a work-arrangement field — that's a separate, text-based parsing
+ * step layered on top, not something Adzuna's schema provides (§3.1a).
+ */
+export interface NormalizedAdzunaJob {
+  title: string;
+  companyName: string;
+  applyUrl: string;
+  postedDate?: string;
+  locationLabel?: string;
+  coordinates?: Coordinates;
+}
+
+export interface NormalizedAdzunaSearch {
+  totalCount: number;
+  jobs: NormalizedAdzunaJob[];
+}
+
+export function buildAdzunaSearchUrl(
+  params: AdzunaSearchParams,
+  credentials: AdzunaCredentials,
+): string {
+  const url = new URL(ADZUNA_BASE_URL);
+  url.searchParams.set('app_id', credentials.appId);
+  url.searchParams.set('app_key', credentials.appKey);
+  url.searchParams.set('what', params.what);
+  url.searchParams.set('where', params.where);
+  url.searchParams.set('content-type', 'application/json');
+
+  if (params.distanceMiles !== undefined) {
+    url.searchParams.set('distance', String(params.distanceMiles));
+  }
+  if (params.resultsPerPage !== undefined) {
+    url.searchParams.set('results_per_page', String(params.resultsPerPage));
+  }
+
+  return url.toString();
+}
+
+/**
+ * Pure normalization — no network I/O, so it's tested against a recorded
+ * fixture (see __fixtures__/adzuna-search-response.json) rather than live
+ * calls, per docs/SPEC.md §8.
+ */
+export function normalizeAdzunaResponse(raw: AdzunaRawResponse): NormalizedAdzunaSearch {
+  return {
+    totalCount: raw.count,
+    jobs: raw.results.map((job) => {
+      const hasCoordinates = job.latitude !== undefined && job.longitude !== undefined;
+
+      // exactOptionalPropertyTypes forbids assigning `undefined` to an
+      // optional key explicitly — the key must be omitted entirely instead.
+      return {
+        title: job.title,
+        companyName: job.company?.display_name ?? 'Unknown',
+        applyUrl: job.redirect_url,
+        ...(job.created !== undefined && { postedDate: job.created }),
+        ...(job.location?.display_name !== undefined && {
+          locationLabel: job.location.display_name,
+        }),
+        ...(hasCoordinates && {
+          coordinates: { latitude: job.latitude as number, longitude: job.longitude as number },
+        }),
+      };
+    }),
+  };
+}
+
+/**
+ * The actual network call. Deliberately thin — all the logic worth testing
+ * lives in normalizeAdzunaResponse above. Not covered by CI tests (would
+ * require live network / a real key); exercise manually during development.
+ */
+export async function searchAdzuna(
+  params: AdzunaSearchParams,
+  credentials: AdzunaCredentials,
+): Promise<NormalizedAdzunaSearch> {
+  const response = await fetch(buildAdzunaSearchUrl(params, credentials));
+
+  if (!response.ok) {
+    throw new Error(`Adzuna search failed: ${response.status} ${response.statusText}`);
+  }
+
+  const raw = (await response.json()) as AdzunaRawResponse;
+  return normalizeAdzunaResponse(raw);
+}
