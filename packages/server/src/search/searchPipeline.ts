@@ -8,6 +8,7 @@ import { TtlCache } from '../cache/ttlCache.js';
 import { geocodeLocation } from '../geocoding/nominatim.js';
 import { buildAdzunaWhatOrTerms } from '../matching/titleMatcher.js';
 import { normalizeKey } from '../util/normalizeKey.js';
+import { isDefenseRelated } from './defenseFilter.js';
 import { groupIntoCompanies } from './officeGrouping.js';
 
 /**
@@ -177,10 +178,19 @@ export async function runSearch(
     getProviderResult(query, credentials),
   ]);
 
+  // Optional, best-effort defense/DoD/military exclusion (docs/SPEC.md §7)
+  // — applied to the candidate job list itself, before office-grouping, so
+  // a defense-only job never counts as office-evidence either, and a
+  // company with both defense and non-defense local postings still
+  // qualifies on its non-defense one(s).
+  const jobs = query.excludeDefense
+    ? providerResult.jobs.filter((job) => !isDefenseRelated(job))
+    : providerResult.jobs;
+
   // Enforce the *requested* range ourselves — the provider result may have
   // been fetched at a wider ceiling (cached from an earlier, larger-range
   // search, or just the default ceiling itself).
-  const companies = groupIntoCompanies(providerResult.jobs, {
+  const companies = groupIntoCompanies(jobs, {
     origin,
     rangeMiles: query.rangeMiles,
     titleFilter: query.titleFilter,

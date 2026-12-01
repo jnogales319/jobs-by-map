@@ -282,3 +282,88 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
     expect(elapsedMs).toBeLessThan(90);
   });
 });
+
+describe('runSearch — excludeDefense (docs/SPEC.md §7)', () => {
+  beforeEach(() => {
+    clearGeocodeCacheForTests();
+    clearAdzunaCacheForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('excludes a company on the denylist entirely when excludeDefense is set', async () => {
+    stubNetwork([adzunaJob({ company: { display_name: 'Leidos' } })]);
+
+    const result = await runSearch(
+      {
+        location: 'San Diego, CA',
+        rangeMiles: 25,
+        titleFilter: 'Software Developer',
+        excludeDefense: true,
+      },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(0);
+  });
+
+  it('includes the same company when excludeDefense is unset (default off)', async () => {
+    stubNetwork([adzunaJob({ company: { display_name: 'Leidos' } })]);
+
+    const result = await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(1);
+  });
+
+  it('excludes a non-denylisted company whose posting text trips the keyword heuristic', async () => {
+    stubNetwork([
+      adzunaJob({
+        company: { display_name: 'Some Startup' },
+        description: 'Must hold an active DoD security clearance.',
+      }),
+    ]);
+
+    const result = await runSearch(
+      {
+        location: 'San Diego, CA',
+        rangeMiles: 25,
+        titleFilter: 'Software Developer',
+        excludeDefense: true,
+      },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(0);
+  });
+
+  it('keeps a non-defense company with its own qualifying office even when a denylisted one is excluded', async () => {
+    stubNetwork([
+      adzunaJob({
+        company: { display_name: 'Leidos' },
+        redirect_url: 'https://example.com/apply/leidos',
+      }),
+      adzunaJob({
+        company: { display_name: 'Some Startup' },
+        redirect_url: 'https://example.com/apply/startup',
+      }),
+    ]);
+
+    const result = await runSearch(
+      {
+        location: 'San Diego, CA',
+        rangeMiles: 25,
+        titleFilter: 'Software Developer',
+        excludeDefense: true,
+      },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(1);
+    expect(result.companies[0]!.name).toBe('Some Startup');
+  });
+});
