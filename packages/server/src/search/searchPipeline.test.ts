@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearGeocodeCacheForTests } from '../geocoding/nominatim.js';
+import { clearAdzunaCacheForTests, runSearch } from './searchPipeline.js';
+
+const FAKE_CREDENTIALS = { appId: 'test-id', appKey: 'test-key' };
+
+/** A single Adzuna job at a fixed San Diego-area coordinate, near the origin below. */
+function adzunaJob(overrides: Record<string, unknown> = {}) {
+  return {
+    title: 'Software Engineer',
+    redirect_url: 'https://example.com/apply/1',
+    company: { display_name: 'Leidos' },
+    location: { display_name: 'San Diego, San Diego County' },
+    latitude: 32.726967,
+    longitude: -117.164709,
+    ...overrides,
+  };
+}
+
+/**
+ * Stubs global.fetch to answer both the Nominatim geocode call (always
+ * resolving to San Diego, CA) and the Adzuna search call, recording every
+ * Adzuna request URL so tests can assert on the `distance` param actually
+ * sent. No live network — docs/SPEC.md §8.
+ */
+function stubNetwork(adzunaResults: ReturnType<typeof adzunaJob>[]) {
+  const adzunaCalls: URL[] = [];
+
+  global.fetch = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(input.toString());
+
+    if (url.hostname.includes('nominatim.openstreetmap.org')) {
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => [{ lat: '32.7157', lon: '-117.1611' }],
+      } as Response;
+    }
+
+    if (url.hostname.includes('api.adzuna.com')) {
+      adzunaCalls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ count: adzunaResults.length, results: adzunaResults }),
+      } as Response;
+    }
+
+    throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+  }) as typeof fetch;
+
+  return { adzunaCalls };
+}
+
+describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    clearGeocodeCacheForTests();
+    clearAdzunaCacheForTests();
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('fetches at the ceiling radius, not the requested range', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()]);
+
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(1);
+    expect(adzunaCalls[0]!.searchParams.get('distance')).toBe('50');
+  });
+
+  it('caches by location+titleFilter only — a different rangeMiles reuses the cache', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()]);
+
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    await runSearch(
+      { location: 'san diego, ca', rangeMiles: 40, titleFilter: 'software developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(1);
+  });
+
+  it('re-filters the cached ceiling-radius set locally for a smaller requested range', async () => {
+    // San Diego origin (32.7157, -117.1611) vs. this job's coordinate is
+    // ~0.8mi — well within a 1mi request, so it should still show up even
+    // though the underlying fetch happened at the 50mi ceiling.
+    stubNetwork([adzunaJob()]);
+
+    const result = await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 1, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(1);
+    expect(result.companies[0]!.name).toBe('Leidos');
+  });
+
+  it('excludes jobs outside the requested range even though the cached set covers the ceiling', async () => {
+    // Same job, but request a range smaller than its ~0.8mi distance.
+    stubNetwork([adzunaJob()]);
+
+    const result = await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 0.1, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(result.companies).toHaveLength(0);
+  });
+
+  it('refetches with a widened ceiling when a requested range exceeds the cached one', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()]);
+
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    expect(adzunaCalls).toHaveLength(1);
+    expect(adzunaCalls[0]!.searchParams.get('distance')).toBe('50');
+
+    // 80mi exceeds the cached 50mi ceiling — must refetch, new ceiling = 80.
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 80, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    expect(adzunaCalls).toHaveLength(2);
+    expect(adzunaCalls[1]!.searchParams.get('distance')).toBe('80');
+
+    // A third request back within the now-80mi ceiling reuses the cache again.
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    expect(adzunaCalls).toHaveLength(2);
+  });
+
+  it('expires the provider-response cache after its TTL', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()]);
+    vi.useFakeTimers();
+
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    expect(adzunaCalls).toHaveLength(1);
+
+    vi.advanceTimersByTime(44 * 60 * 1000); // still within the 45-minute TTL
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    expect(adzunaCalls).toHaveLength(1);
+
+    vi.advanceTimersByTime(2 * 60 * 1000); // now past the 45-minute TTL
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    expect(adzunaCalls).toHaveLength(2);
+  });
+});
