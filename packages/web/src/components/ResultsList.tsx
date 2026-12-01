@@ -31,9 +31,11 @@ export function ResultsList({ companies, highlightedCompany, onHighlight }: Resu
               onFocus={() => onHighlight(company.name)}
               onBlur={() => onHighlight(null)}
             >
-              <h3>
+              {/* h2, not h3 — nothing sits between this and the page's h1
+                  (caught by the e2e a11y scan's heading-order check). */}
+              <h2>
                 <a href={company.careersPageUrl}>{company.name}</a>
-              </h3>
+              </h2>
               {/* Distance is approximate — provider geocoding is area-centroid
                   precision, not per-listing (docs/SPEC.md §3.1a). */}
               <p>~{company.distanceMiles.toFixed(1)} mi away</p>
