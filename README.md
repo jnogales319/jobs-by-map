@@ -39,7 +39,15 @@ npm run dev:server  # http://localhost:3001
 | `npm run format` / `format:check` | Prettier.                                                        |
 
 Commits are enforced as [Conventional Commits](https://www.conventionalcommits.org/)
-via commitlint + husky (`.husky/commit-msg`).
+via commitlint + husky (`.husky/commit-msg`), and a pre-push hook
+(`.husky/pre-push`) runs format/lint/typecheck/unit-tests before any push
+reaches the remote.
+
+## Contributing
+
+`main` is branch-protected — all changes land via a feature branch and pull
+request. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the branching
+convention and the living-documentation audit every PR requires.
 
 ## Current state
 
