@@ -71,8 +71,43 @@ interface CachedProviderResult {
 // user tries, on top of already serving every range up to its ceiling.
 const providerCache = new TtlCache<CachedProviderResult>(PROVIDER_CACHE_TTL_MS);
 
+// Dedupes concurrent identical-key requests (e.g. a double-click, or two
+// browser tabs) to the same in-flight Adzuna call instead of two separate
+// live calls racing to populate the cache.
+const pendingRequests = new Map<string, Promise<CachedProviderResult>>();
+
 function providerCacheKey(query: SearchQuery): string {
   return `adzuna:${query.location.trim().toLowerCase()}`;
+}
+
+async function fetchAndCache(
+  key: string,
+  ceilingRadiusMiles: number,
+  query: SearchQuery,
+  credentials: AdzunaCredentials,
+): Promise<CachedProviderResult> {
+  const fetchPromise = searchAdzuna(
+    { where: query.location, distanceMiles: ceilingRadiusMiles, resultsPerPage: RESULTS_PER_PAGE },
+    credentials,
+  ).then((result) => {
+    const entry: CachedProviderResult = { ceilingRadiusMiles, result };
+    // Don't let a slower, narrower-ceiling fetch clobber an already-cached
+    // wider one (possible if two requests with different rangeMiles race).
+    const existing = providerCache.get(key);
+    if (!existing || ceilingRadiusMiles >= existing.ceilingRadiusMiles) {
+      providerCache.set(key, entry);
+    }
+    return entry;
+  });
+
+  pendingRequests.set(key, fetchPromise);
+  try {
+    return await fetchPromise;
+  } finally {
+    if (pendingRequests.get(key) === fetchPromise) {
+      pendingRequests.delete(key);
+    }
+  }
 }
 
 /**
@@ -80,7 +115,8 @@ function providerCacheKey(query: SearchQuery): string {
  * `query.rangeMiles`, fetching (or re-fetching, widening the ceiling) as
  * needed. A cache hit at a sufficient ceiling costs nothing; a miss, or a
  * requested range that exceeds the cached ceiling, calls Adzuna and
- * overwrites the cache entry with the new (possibly wider) ceiling.
+ * overwrites the cache entry with the new (possibly wider) ceiling. An
+ * in-flight fetch for the same key is reused rather than duplicated.
  */
 async function getProviderResult(
   query: SearchQuery,
@@ -93,19 +129,24 @@ async function getProviderResult(
     return cached.result;
   }
 
+  const pending = pendingRequests.get(key);
+  if (pending) {
+    const entry = await pending;
+    if (query.rangeMiles <= entry.ceilingRadiusMiles) {
+      return entry.result;
+    }
+    // The in-flight fetch's ceiling won't cover this request — fall through
+    // and fetch fresh at a wider one.
+  }
+
   const ceilingRadiusMiles = Math.max(
     DEFAULT_CEILING_RADIUS_MILES,
     query.rangeMiles,
     cached?.ceilingRadiusMiles ?? 0,
   );
 
-  const result = await searchAdzuna(
-    { where: query.location, distanceMiles: ceilingRadiusMiles, resultsPerPage: RESULTS_PER_PAGE },
-    credentials,
-  );
-
-  providerCache.set(key, { ceilingRadiusMiles, result });
-  return result;
+  const entry = await fetchAndCache(key, ceilingRadiusMiles, query, credentials);
+  return entry.result;
 }
 
 export async function runSearch(

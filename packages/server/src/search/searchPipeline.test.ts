@@ -23,7 +23,7 @@ function adzunaJob(overrides: Record<string, unknown> = {}) {
  * Adzuna request URL so tests can assert on params actually sent. No live
  * network — docs/SPEC.md §8.
  */
-function stubNetwork(adzunaResults: ReturnType<typeof adzunaJob>[]) {
+function stubNetwork(adzunaResults: ReturnType<typeof adzunaJob>[], adzunaDelayMs = 0) {
   const adzunaCalls: URL[] = [];
 
   global.fetch = vi.fn(async (input: string | URL | Request) => {
@@ -40,6 +40,9 @@ function stubNetwork(adzunaResults: ReturnType<typeof adzunaJob>[]) {
 
     if (url.hostname.includes('api.adzuna.com')) {
       adzunaCalls.push(url);
+      if (adzunaDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, adzunaDelayMs));
+      }
       return {
         ok: true,
         status: 200,
@@ -190,5 +193,43 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
       FAKE_CREDENTIALS,
     );
     expect(adzunaCalls).toHaveLength(2);
+  });
+
+  it('dedupes two concurrent identical-key requests to a single in-flight Adzuna call', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()], 20);
+
+    // Fire both before either resolves — simulates a double-click or two tabs.
+    const [first, second] = await Promise.all([
+      runSearch(
+        { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+        FAKE_CREDENTIALS,
+      ),
+      runSearch(
+        { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+        FAKE_CREDENTIALS,
+      ),
+    ]);
+
+    expect(adzunaCalls).toHaveLength(1);
+    expect(first.companies).toHaveLength(1);
+    expect(second.companies).toHaveLength(1);
+  });
+
+  it('still fetches again if a second concurrent request needs a wider ceiling than the in-flight one', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()], 20);
+
+    const [, second] = await Promise.all([
+      runSearch(
+        { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+        FAKE_CREDENTIALS,
+      ),
+      runSearch(
+        { location: 'San Diego, CA', rangeMiles: 80, titleFilter: 'Software Developer' },
+        FAKE_CREDENTIALS,
+      ),
+    ]);
+
+    expect(adzunaCalls).toHaveLength(2);
+    expect(second.companies).toHaveLength(1);
   });
 });
