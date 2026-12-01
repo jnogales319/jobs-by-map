@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchesTitleFilter } from './titleMatcher.js';
+import { buildAdzunaWhatOrTerms, matchesTitleFilter } from './titleMatcher.js';
 
 // Real-title fixtures, paired with expected match/no-match — regression-tested
 // per docs/SPEC.md §5, not vibes-checked.
@@ -124,4 +124,45 @@ describe('matchesTitleFilter — a titleFilter that is pure noise', () => {
       expect(matchesTitleFilter('', titleFilter)).toBe(false);
     },
   );
+});
+
+describe('buildAdzunaWhatOrTerms', () => {
+  // A coarse, recall-preserving pre-filter for Adzuna's `what_or` param
+  // (docs/SPEC.md §7) — distinct from matchesTitleFilter's precise aliases.
+  it('returns the curated cluster keywords for a filter that maps to one', () => {
+    expect(buildAdzunaWhatOrTerms('Software Developer')).toEqual([
+      'software',
+      'developer',
+      'engineer',
+      'swe',
+      'programmer',
+    ]);
+    // Alias symmetry: a different filter in the same cluster gets the same keywords.
+    expect(buildAdzunaWhatOrTerms('Software Engineer')).toEqual(
+      buildAdzunaWhatOrTerms('Software Developer'),
+    );
+  });
+
+  it('falls back to the normalized filter words for a filter outside any curated cluster', () => {
+    expect(buildAdzunaWhatOrTerms('Product Manager')).toEqual(['product', 'manager']);
+  });
+
+  it('falls back to the filter word itself for a generic single word (still routes via a cluster)', () => {
+    // "Engineer" routes into the software-developer cluster (it's a
+    // substring of a curated alias) — it should still get that cluster's
+    // broader keyword set, not just itself, since any of those keywords are
+    // a reasonable pre-filter for a bare "Engineer" search too.
+    expect(buildAdzunaWhatOrTerms('Engineer')).toEqual([
+      'software',
+      'developer',
+      'engineer',
+      'swe',
+      'programmer',
+    ]);
+  });
+
+  it('returns no keywords for a noise-only filter — nothing useful to narrow by', () => {
+    expect(buildAdzunaWhatOrTerms('Remote')).toEqual([]);
+    expect(buildAdzunaWhatOrTerms('')).toEqual([]);
+  });
 });

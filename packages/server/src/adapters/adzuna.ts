@@ -1,14 +1,20 @@
 import type { Coordinates } from '@jobs-by-map/shared';
 
 /**
- * Adzuna adapter — see docs/SPEC.md §3.1a for what was empirically confirmed
- * against a live key before this was written:
+ * Adzuna adapter — see docs/SPEC.md §3.1a/§7 for what was empirically
+ * confirmed against a live key before this was written:
  *  - the `distance` param (miles) is genuinely respected
  *  - `latitude`/`longitude` are area-centroid precision, NOT per-listing —
  *    treat distance as approximate, never implied-exact
  *  - no native remote filter exists; work arrangement must come from parsing
  *    title/description text (not done here — this adapter only normalizes
  *    what Adzuna actually returns)
+ *  - `results_per_page` has a hard cap at 50 — requesting more returns 50
+ *    anyway
+ *  - `what_or` does genuine OR matching across its (space-separated) terms,
+ *    distinct from `what`'s stricter phrase/AND match — confirmed by a
+ *    two-term query (two unrelated disciplines) returning a mix of both,
+ *    not an intersection
  *
  * Only the fields this app actually uses are typed below. Adzuna's responses
  * carry more (salary, category, etc.) that we deliberately ignore for now.
@@ -34,6 +40,15 @@ export interface AdzunaSearchParams {
    * needed purely as office-evidence (§3.1) regardless of its title.
    */
   what?: string;
+  /**
+   * OR-matched keywords (space-separated) — empirically confirmed to do
+   * genuine OR matching across terms (docs/SPEC.md §7), unlike `what`'s
+   * stricter phrase/AND match. Used as a coarse, recall-preserving
+   * pre-filter on the one page we can fetch (RESULTS_PER_PAGE), not a
+   * precise discipline filter — that's still titleMatcher.ts's job, applied
+   * to whatever comes back.
+   */
+  whatOr?: string;
   /** Miles. Confirmed working empirically (§3.1a) — omit to use Adzuna's implicit default. */
   distanceMiles?: number;
   resultsPerPage?: number;
@@ -93,6 +108,9 @@ export function buildAdzunaSearchUrl(
 
   if (params.what !== undefined) {
     url.searchParams.set('what', params.what);
+  }
+  if (params.whatOr !== undefined) {
+    url.searchParams.set('what_or', params.whatOr);
   }
   if (params.distanceMiles !== undefined) {
     url.searchParams.set('distance', String(params.distanceMiles));

@@ -6,6 +6,7 @@ import {
 } from '../adapters/adzuna.js';
 import { TtlCache } from '../cache/ttlCache.js';
 import { geocodeLocation } from '../geocoding/nominatim.js';
+import { buildAdzunaWhatOrTerms } from '../matching/titleMatcher.js';
 import { normalizeKey } from '../util/normalizeKey.js';
 import { groupIntoCompanies } from './officeGrouping.js';
 
@@ -45,16 +46,18 @@ const DEFAULT_CEILING_RADIUS_MILES = 50;
  * Single-page result size. Adzuna paginates, and we deliberately fetch only
  * one page per cache miss rather than looping through pages — pagination
  * means more Adzuna calls, which is real call-budget cost (a free-tier key
- * has a hard cap on total calls), not just latency. 50 is chosen as a
- * generous single-page size; it hasn't been verified against a live call as
- * an actual Adzuna maximum (budget-constrained — see docs/SPEC.md §7), so
- * this is a deliberate, documented estimate, not a measured ceiling.
+ * has a hard cap on total calls), not just latency.
+ *
+ * 50 is Adzuna's actual hard cap, empirically confirmed against a live call
+ * (not an estimate): requesting `results_per_page=100` against a real query
+ * still returned exactly 50 results. Asking for more than this does nothing.
  *
  * Known, accepted limitation: a dense metro's relevant postings can exceed
  * one page, in which case this result set is a (recency-ordered, per
  * Adzuna's default sort) sample, not a guaranteed-complete one. Tracked in
  * docs/SPEC.md §9 as a cuttable-for-now feature (pagination), not silently
- * ignored.
+ * ignored. The `what_or` pre-filter below (docs/SPEC.md §7) narrows what
+ * lands in that one page toward relevance, but doesn't remove this ceiling.
  */
 const RESULTS_PER_PAGE = 50;
 
@@ -64,12 +67,17 @@ interface CachedProviderResult {
   result: NormalizedAdzunaSearch;
 }
 
-// Keyed on provider+location ONLY (docs/SPEC.md §7) — not radius, and not
-// title either. Adzuna is no longer asked to pre-filter by title (see the
-// `what` comment in adapters/adzuna.ts) — discipline matching happens
-// entirely in titleMatcher.ts, applied fresh against the cached job set on
-// every call. One cache entry per location now serves every title filter a
-// user tries, on top of already serving every range up to its ceiling.
+// Keyed on provider+location+the what_or keyword set (docs/SPEC.md §7) —
+// not radius, and not the raw titleFilter text either. Adzuna is no longer
+// asked to precisely pre-filter by title (see the `what` comment in
+// adapters/adzuna.ts) — discipline matching happens entirely in
+// titleMatcher.ts, applied fresh against the cached job set on every call.
+// The keyword set IS part of the key (unlike the original location-only
+// design) because it genuinely changes what gets fetched: two titleFilters
+// that map to the same curated cluster (e.g. "Software Developer" and
+// "Software Engineer") share one cache entry, same as before; a titleFilter
+// outside any cluster gets its own entry keyed by its own words, which is
+// correct — the fetch itself differs, not just the filter text.
 const providerCache = new TtlCache<CachedProviderResult>(PROVIDER_CACHE_TTL_MS);
 
 // Dedupes concurrent identical-key requests (e.g. a double-click, or two
@@ -77,18 +85,24 @@ const providerCache = new TtlCache<CachedProviderResult>(PROVIDER_CACHE_TTL_MS);
 // live calls racing to populate the cache.
 const pendingRequests = new Map<string, Promise<CachedProviderResult>>();
 
-function providerCacheKey(query: SearchQuery): string {
-  return `adzuna:${normalizeKey(query.location)}`;
+function providerCacheKey(query: SearchQuery, whatOrTerms: readonly string[]): string {
+  return `adzuna:${normalizeKey(query.location)}:${whatOrTerms.join(',')}`;
 }
 
 async function fetchAndCache(
   key: string,
   ceilingRadiusMiles: number,
   query: SearchQuery,
+  whatOrTerms: readonly string[],
   credentials: AdzunaCredentials,
 ): Promise<CachedProviderResult> {
   const fetchPromise = searchAdzuna(
-    { where: query.location, distanceMiles: ceilingRadiusMiles, resultsPerPage: RESULTS_PER_PAGE },
+    {
+      where: query.location,
+      distanceMiles: ceilingRadiusMiles,
+      resultsPerPage: RESULTS_PER_PAGE,
+      ...(whatOrTerms.length > 0 && { whatOr: whatOrTerms.join(' ') }),
+    },
     credentials,
   ).then((result) => {
     const entry: CachedProviderResult = { ceilingRadiusMiles, result };
@@ -123,7 +137,8 @@ async function getProviderResult(
   query: SearchQuery,
   credentials: AdzunaCredentials,
 ): Promise<NormalizedAdzunaSearch> {
-  const key = providerCacheKey(query);
+  const whatOrTerms = buildAdzunaWhatOrTerms(query.titleFilter);
+  const key = providerCacheKey(query, whatOrTerms);
   const cached = providerCache.get(key);
 
   if (cached && query.rangeMiles <= cached.ceilingRadiusMiles) {
@@ -146,7 +161,7 @@ async function getProviderResult(
     cached?.ceilingRadiusMiles ?? 0,
   );
 
-  const entry = await fetchAndCache(key, ceilingRadiusMiles, query, credentials);
+  const entry = await fetchAndCache(key, ceilingRadiusMiles, query, whatOrTerms, credentials);
   return entry.result;
 }
 

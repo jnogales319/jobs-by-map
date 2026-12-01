@@ -78,7 +78,7 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
     vi.useRealTimers();
   });
 
-  it('fetches at the ceiling radius with a single-page resultsPerPage, and without a `what` filter', async () => {
+  it('fetches at the ceiling radius with a single-page resultsPerPage, a coarse what_or, and no `what` filter', async () => {
     const { adzunaCalls } = stubNetwork([adzunaJob()]);
 
     await runSearch(
@@ -89,20 +89,28 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
     expect(adzunaCalls).toHaveLength(1);
     expect(adzunaCalls[0]!.searchParams.get('distance')).toBe('50');
     expect(adzunaCalls[0]!.searchParams.get('results_per_page')).toBe('50');
-    // Adzuna's own fuzzy text match must not pre-filter which jobs we ever
-    // see — that's titleMatcher.ts's job, applied downstream (docs/SPEC.md §7).
+    // Adzuna's own fuzzy text match must not precisely pre-filter which jobs
+    // we ever see — that's titleMatcher.ts's job, applied downstream
+    // (docs/SPEC.md §7). what_or is still used as a coarse, OR-matched,
+    // recall-preserving pre-filter (confirmed to do genuine OR matching).
     expect(adzunaCalls[0]!.searchParams.has('what')).toBe(false);
+    expect(adzunaCalls[0]!.searchParams.get('what_or')).toBe(
+      'software developer engineer swe programmer',
+    );
   });
 
-  it('caches by location only — different titleFilters and rangeMiles all reuse one fetch', async () => {
+  it('caches by location + what_or keyword set — same-cluster titleFilters and any rangeMiles reuse one fetch', async () => {
     const { adzunaCalls } = stubNetwork([adzunaJob()]);
 
+    // All three map to the same curated cluster (software-developer), so
+    // they share one what_or keyword set and one cache entry, despite
+    // different titleFilter text and rangeMiles.
     await runSearch(
       { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
       FAKE_CREDENTIALS,
     );
     await runSearch(
-      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Product Manager' },
+      { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Engineer' },
       FAKE_CREDENTIALS,
     );
     await runSearch(
@@ -111,6 +119,25 @@ describe('runSearch — provider-response caching (docs/SPEC.md §7)', () => {
     );
 
     expect(adzunaCalls).toHaveLength(1);
+  });
+
+  it('a titleFilter outside the cluster gets its own cache entry, since the fetch itself differs', async () => {
+    const { adzunaCalls } = stubNetwork([adzunaJob()]);
+
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+    await runSearch(
+      { location: 'San Diego, CA', rangeMiles: 10, titleFilter: 'Product Manager' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(2);
+    expect(adzunaCalls[0]!.searchParams.get('what_or')).toBe(
+      'software developer engineer swe programmer',
+    );
+    expect(adzunaCalls[1]!.searchParams.get('what_or')).toBe('product manager');
   });
 
   it('re-filters the cached ceiling-radius set locally for a smaller requested range', async () => {
