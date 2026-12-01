@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
-import { buildAdzunaSearchUrl, normalizeAdzunaResponse } from './adzuna.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  AdzunaError,
+  buildAdzunaSearchUrl,
+  normalizeAdzunaResponse,
+  searchAdzuna,
+} from './adzuna.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -83,4 +88,32 @@ describe('normalizeAdzunaResponse', () => {
     // differently, so this is checked explicitly.
     expect(result.jobs[0]).not.toHaveProperty('coordinates');
   });
+});
+
+describe('searchAdzuna — error handling', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it.each([401, 429, 500])(
+    'throws an AdzunaError carrying the HTTP status on a %i response',
+    async (status) => {
+      global.fetch = vi.fn().mockResolvedValue({
+        ok: false,
+        status,
+        statusText: 'Error',
+      }) as unknown as typeof fetch;
+
+      const error = await searchAdzuna(
+        { where: 'San Diego' },
+        { appId: 'id', appKey: 'key' },
+      ).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(AdzunaError);
+      expect((error as InstanceType<typeof AdzunaError>).status).toBe(status);
+    },
+  );
 });
