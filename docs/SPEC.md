@@ -215,6 +215,31 @@ fixture set shows the deterministic matcher's ceiling.
   deterministic matcher's ceiling.
 - Persisted cache; cache sharing across users in the same area, if/when this moves beyond personal
   use.
+- **Smarter cache key for provider results.** Range enforcement happens in our own distance math,
+  not the provider's `distance` param (§3.1a, §7) — so the radius we _request_ and the radius we
+  _enforce_ are decoupled. Instead of caching provider responses keyed by exact
+  `location+radius+title` (today's v1 approach — a cache miss on every radius tweak), fetch at a
+  fixed generous ceiling radius (e.g. 50mi) per `location+title`, and serve any requested range up
+  to that ceiling from the same cached set by re-running our own filter — one provider call covers
+  a user trying 10mi, then 25mi, then 40mi on the same search instead of three. Needs a "requested
+  range exceeds the cached ceiling → refetch" fallback, and the ceiling itself is a real trade-off
+  (bigger ceiling = fewer repeat calls for range-tweaking, but a larger result set — more
+  pagination, more call-budget cost — for the common one-shot search that never tweaks the range).
+- **Cache invalidation / TTL policy.** Not yet implemented (v1's cache has no expiry logic beyond
+  "lives as long as the process does"). Two cache layers have genuinely different staleness
+  profiles, and should eventually get different TTLs rather than one blanket setting:
+  - _Geocoded location → coordinates_: effectively immutable. No real invalidation need; safe to
+    cache indefinitely for the life of the process (or longer, once caching is persisted).
+  - _Provider search results_ (which is what office-qualification is derived from — see §3.1): a
+    company's physical presence is stable, but individual job postings open and close relatively
+    often. A **~30–60 minute TTL** is a reasonable v1 default — long enough that back-to-back
+    identical searches in one sitting don't re-hit the provider (the actual reason caching is in
+    scope at all, §7), short enough that a user returning later the same day still sees newly
+    posted roles.
+  - If a dedicated company/office directory is ever built (the bullet above, closing the
+    "remote-first, no city tagged" blind spot in §3.1), that layer tracks something genuinely
+    stable and would warrant a much longer TTL (days/weeks) — a third, distinct cache lifetime,
+    not a variant of the search-result one.
 - Commute-time-based distance ("30 minutes without traffic" / "30 minutes in rush hour").
 - Multi-user hosting: auth, per-user saved searches, rate limiting. Nothing in v1 should assume a
   single hardcoded user, even though v1 itself has only one.
