@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from './App.tsx';
@@ -125,5 +125,57 @@ describe('App', () => {
         `${DEFAULT_CENTER.latitude},${DEFAULT_CENTER.longitude}`,
       );
     });
+  });
+
+  it('cancels a still-pending earlier search so its stale response cannot clobber a later one', async () => {
+    const pendingResolvers: Array<(value: unknown) => void> = [];
+
+    globalThis.fetch = vi.fn((_input: string | URL | Request, init?: RequestInit) => {
+      return new Promise((resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('The operation was aborted.', 'AbortError'));
+        });
+        pendingResolvers.push(resolve);
+      });
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText(/location/i), 'San Diego, CA');
+    await user.type(screen.getByLabelText(/job title filter/i), 'Software Developer');
+
+    // Submit twice back-to-back via the form itself (e.g. pressing Enter
+    // twice very quickly) rather than the button — the button disables
+    // once React commits the loading state, but that doesn't cover every
+    // way a form can resubmit (Enter-key submission included), so the
+    // cancellation guard in handleSearch needs to hold regardless of how
+    // the second submission happened.
+    const form = screen.getByRole('form', { name: /job search/i });
+    fireEvent.submit(form); // search #1 — left pending (stale)
+    fireEvent.submit(form); // search #2 — submitted before #1 resolved; must abort it
+
+    expect(pendingResolvers).toHaveLength(2);
+
+    // Resolve the CURRENT request (#2) first, with the real result.
+    pendingResolvers[1]!({ ok: true, json: async () => SAMPLE_RESULT });
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    // Now "resolve" the STALE request (#1) — a no-op, since AbortController
+    // already rejected it — simulating a slow network response for the
+    // superseded search arriving after the newer one already landed.
+    pendingResolvers[0]!({
+      ok: true,
+      json: async () => ({
+        query: SAMPLE_RESULT.query,
+        companies: [{ ...SAMPLE_RESULT.companies[0], name: 'StaleCo' }],
+      }),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.getByText('Leidos')).toBeInTheDocument();
+    expect(screen.queryByText('StaleCo')).not.toBeInTheDocument();
   });
 });

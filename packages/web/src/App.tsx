@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Company, Coordinates, SearchQuery } from '@jobs-by-map/shared';
 import { SearchForm } from './components/SearchForm.tsx';
 import { ResultsList } from './components/ResultsList.tsx';
@@ -41,17 +41,32 @@ function App() {
   const [status, setStatus] = useState<SearchStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
+  // Tracks the in-flight request so a new search can cancel a still-pending
+  // older one — otherwise, if a user submits a second search before the
+  // first's response lands, whichever response resolves *last* wins
+  // regardless of submission order (a stale-response race).
+  const pendingRequestRef = useRef<AbortController | null>(null);
 
   async function handleSearch(query: SearchQuery) {
+    pendingRequestRef.current?.abort();
+    const controller = new AbortController();
+    pendingRequestRef.current = controller;
+
     setStatus('loading');
     setErrorMessage(null);
 
     try {
-      const result = await fetchSearchResults(query);
+      const result = await fetchSearchResults(query, controller.signal);
       setCompanies(result.companies);
       setCenter(centerFromCompanies(result.companies, DEFAULT_CENTER));
       setStatus('idle');
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') {
+        // Superseded by a newer search — not a real failure, and that newer
+        // search already owns the loading/error state, so there's nothing
+        // for this cancelled request to update.
+        return;
+      }
       setCompanies([]);
       // Otherwise the map stays centered on a stale prior location with no
       // markers on it — reset to the default view along with clearing results.
@@ -59,7 +74,12 @@ function App() {
       setStatus('error');
       setErrorMessage(error instanceof Error ? error.message : 'Something went wrong — try again.');
     } finally {
-      setHasSearched(true);
+      // Guards against a cancelled request's `finally` running after a
+      // newer one has already taken over — only the current request's
+      // completion should flip hasSearched.
+      if (pendingRequestRef.current === controller) {
+        setHasSearched(true);
+      }
     }
   }
 
