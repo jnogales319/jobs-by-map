@@ -57,6 +57,38 @@ describe('matchesTitleFilter — filters outside the curated clusters', () => {
   });
 });
 
+describe('matchesTitleFilter — a filter that targets a negative-listed discipline itself', () => {
+  // The negative list stops a DIFFERENT discipline's search from
+  // false-positive-matching on shared vocabulary (e.g. "Software Engineer"
+  // shouldn't pull in "Sales Engineer") — it must not also reject a search
+  // that is itself targeting that very discipline.
+  it('filter "Recruiter" still finds "Technical Recruiter" and "Recruiter"', () => {
+    expect(matchesTitleFilter('Technical Recruiter', 'Recruiter')).toBe(true);
+    expect(matchesTitleFilter('Recruiter', 'Recruiter')).toBe(true);
+  });
+
+  it('filter "Sales Engineer" still finds "Sales Engineer"', () => {
+    expect(matchesTitleFilter('Sales Engineer', 'Sales Engineer')).toBe(true);
+  });
+
+  it('filter "Solutions Architect" still finds "Solutions Architect"', () => {
+    expect(matchesTitleFilter('Solutions Architect', 'Solutions Architect')).toBe(true);
+  });
+
+  it('filter "Engineering Manager" still finds "Engineering Manager"', () => {
+    expect(matchesTitleFilter('Engineering Manager', 'Engineering Manager')).toBe(true);
+  });
+
+  it('filter "Director of Engineering" still finds "Director of Engineering"', () => {
+    expect(matchesTitleFilter('Director of Engineering', 'Director of Engineering')).toBe(true);
+  });
+
+  it('a cross-discipline search still excludes the negative-listed title (regression)', () => {
+    expect(matchesTitleFilter('Sales Engineer', 'Software Engineer')).toBe(false);
+    expect(matchesTitleFilter('Technical Recruiter', 'Software Engineer')).toBe(false);
+  });
+});
+
 describe('matchesTitleFilter — a titleFilter that is pure noise', () => {
   // A filter that normalizes to '' (seniority/work-arrangement words only)
   // must not fall into the substring fallback — `''.includes('')` is always

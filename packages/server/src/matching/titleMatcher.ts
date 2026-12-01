@@ -116,8 +116,22 @@ function findCluster(normalizedFilter: string): TitleCluster | undefined {
   );
 }
 
-function matchesNegativeList(normalizedJobTitle: string): boolean {
-  return NEGATIVE_PHRASES.some((phrase) => containsPhrase(normalizedJobTitle, phrase));
+function matchesNegativeList(normalizedJobTitle: string, normalizedFilter: string): boolean {
+  return NEGATIVE_PHRASES.some((phrase) => {
+    if (!containsPhrase(normalizedJobTitle, phrase)) {
+      return false;
+    }
+
+    // The negative list exists to stop a *different* discipline's search
+    // from false-positive-matching on shared vocabulary (e.g. a "Software
+    // Engineer" search shouldn't pull in "Sales Engineer"). It should NOT
+    // reject a job when the filter is itself targeting that very
+    // discipline — e.g. filter "Recruiter" must still find "Technical
+    // Recruiter", filter "Sales Engineer" must still find "Sales Engineer".
+    const filterTargetsThisPhrase =
+      containsPhrase(normalizedFilter, phrase) || containsPhrase(phrase, normalizedFilter);
+    return !filterTargetsThisPhrase;
+  });
 }
 
 /**
@@ -138,7 +152,7 @@ export function matchesTitleFilter(jobTitle: string, titleFilter: string): boole
     return false;
   }
 
-  if (matchesNegativeList(normalizedJob)) {
+  if (matchesNegativeList(normalizedJob, normalizedFilter)) {
     return false;
   }
 
