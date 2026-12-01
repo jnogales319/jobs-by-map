@@ -82,10 +82,25 @@ async function handleSearch(req: Request, res: Response, credentials: AdzunaCred
   // SearchQuery.excludeDefense's default-off intent (docs/SPEC.md §7).
   const excludeDefense = req.query.excludeDefense === 'true';
 
+  // Optional, defaults to 1 — "load more" requests page 2, 3, etc. for an
+  // otherwise-identical search (docs/SPEC.md §7). Each additional page is a
+  // real Adzuna call, so this is validated the same way rangeMiles is.
+  const pageParam = req.query.page;
+  let page = 1;
+  if (pageParam !== undefined) {
+    const parsed = Number(pageParam);
+    if (typeof pageParam !== 'string' || !Number.isInteger(parsed) || parsed <= 0) {
+      res.status(400).json({ error: '"page" must be a positive integer' });
+      return;
+    }
+    page = parsed;
+  }
+
   try {
     const result = await runSearch(
       { location, rangeMiles, titleFilter, excludeDefense },
       credentials,
+      page,
     );
     res.json(result);
   } catch (error) {
