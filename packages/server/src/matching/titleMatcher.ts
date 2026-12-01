@@ -128,6 +128,16 @@ export function matchesTitleFilter(jobTitle: string, titleFilter: string): boole
   const normalizedJob = normalize(jobTitle);
   const normalizedFilter = normalize(titleFilter);
 
+  // A filter that normalizes to nothing (e.g. "Remote", "Senior" — pure
+  // seniority/work-arrangement noise, stripped entirely by normalize())
+  // carries no actual discipline signal. Without this check, the substring
+  // fallback below (`haystack.includes('')`) is vacuously true in JS for
+  // *every* job title — an accidental "matches everything" rather than the
+  // deliberate "matches nothing" a contentless filter should produce.
+  if (normalizedFilter === '') {
+    return false;
+  }
+
   if (matchesNegativeList(normalizedJob)) {
     return false;
   }
