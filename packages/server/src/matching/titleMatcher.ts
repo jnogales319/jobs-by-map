@@ -160,7 +160,17 @@ export function matchesTitleFilter(jobTitle: string, titleFilter: string): boole
   if (cluster) {
     // The filter maps to a curated cluster — match if the job title contains
     // *any* synonym in that cluster, not just the exact words the user typed.
-    return cluster.aliases.some((alias) => containsPhrase(normalizedJob, alias));
+    if (cluster.aliases.some((alias) => containsPhrase(normalizedJob, alias))) {
+      return true;
+    }
+    // No curated alias matched, but don't give up yet: a generic single-word
+    // filter (e.g. "Software", "Engineer") routes into a cluster simply by
+    // being a substring of one of its curated aliases (findCluster matches
+    // either direction). That shouldn't exclude a job that plainly contains
+    // the filter word itself but not a full curated phrase — "Software QA
+    // Engineer" or "Civil Engineer" are obvious matches for "Software" /
+    // "Engineer" that no curated alias happens to spell out. Fall through to
+    // the same direct substring check used below for non-cluster filters.
   }
 
   // The filter text isn't one of our curated clusters (not every discipline

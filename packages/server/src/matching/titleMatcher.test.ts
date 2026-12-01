@@ -89,6 +89,28 @@ describe('matchesTitleFilter — a filter that targets a negative-listed discipl
   });
 });
 
+describe('matchesTitleFilter — a generic single-word filter that overlaps a cluster alias', () => {
+  // "software" and "engineer" are each substrings of a curated
+  // software-developer alias ("software engineer"), so the filter routes
+  // into that cluster — but it must still fall back to a direct substring
+  // match rather than requiring a full curated alias phrase, or an obvious
+  // match like "Civil Engineer" would be silently excluded.
+  it('filter "Software" matches titles that merely contain "software"', () => {
+    expect(matchesTitleFilter('Software QA Engineer', 'Software')).toBe(true);
+    expect(matchesTitleFilter('Software Architect', 'Software')).toBe(true);
+    expect(matchesTitleFilter('Software Engineer', 'Software')).toBe(true); // still via cluster
+  });
+
+  it('filter "Software" does not match titles without the word at all', () => {
+    expect(matchesTitleFilter('Civil Engineer', 'Software')).toBe(false);
+    expect(matchesTitleFilter('Registered Nurse', 'Software')).toBe(false);
+  });
+
+  it('filter "Engineer" matches titles that merely contain "engineer"', () => {
+    expect(matchesTitleFilter('Civil Engineer', 'Engineer')).toBe(true);
+  });
+});
+
 describe('matchesTitleFilter — a titleFilter that is pure noise', () => {
   // A filter that normalizes to '' (seniority/work-arrangement words only)
   // must not fall into the substring fallback — `''.includes('')` is always
