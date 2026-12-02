@@ -14,29 +14,30 @@ vi.mock('./components/ResultsMap.tsx', () => ({
 
 const DEFAULT_CENTER = { latitude: 32.7157, longitude: -117.1611 };
 
-const SAMPLE_RESULT = {
-  query: { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
-  companies: [
+const LEIDOS_COMPANY = {
+  name: 'Leidos',
+  careersPageUrl: 'https://example.com/apply/1',
+  offices: [
     {
-      name: 'Leidos',
-      careersPageUrl: 'https://example.com/apply/1',
-      offices: [
-        {
-          locationLabel: 'San Diego, San Diego County',
-          coordinates: { latitude: 32.773978, longitude: -117.136851 },
-          distanceMiles: 3.2,
-        },
-      ],
-      matchedJobs: [
-        {
-          title: 'Software Engineer',
-          workArrangement: 'onsite',
-          applyUrl: 'https://example.com/apply/1',
-        },
-      ],
+      locationLabel: 'San Diego, San Diego County',
+      coordinates: { latitude: 32.773978, longitude: -117.136851 },
       distanceMiles: 3.2,
     },
   ],
+  matchedJobs: [
+    {
+      title: 'Software Engineer',
+      workArrangement: 'onsite',
+      applyUrl: 'https://example.com/apply/1',
+    },
+  ],
+  distanceMiles: 3.2,
+};
+
+const SAMPLE_RESULT = {
+  query: { location: 'San Diego, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+  companies: [LEIDOS_COMPANY],
+  hasMore: false,
 };
 
 describe('App', () => {
@@ -177,5 +178,94 @@ describe('App', () => {
 
     expect(screen.getByText('Leidos')).toBeInTheDocument();
     expect(screen.queryByText('StaleCo')).not.toBeInTheDocument();
+  });
+
+  it('shows "Load more" when hasMore is true, and requests page 2 when clicked', async () => {
+    const fetchCalls: string[] = [];
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      fetchCalls.push(input.toString());
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ ...SAMPLE_RESULT, hasMore: true }),
+      });
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    const loadMoreButton = screen.getByRole('button', { name: /^load more$/i });
+
+    globalThis.fetch = vi.fn((input: string | URL | Request) => {
+      fetchCalls.push(input.toString());
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ...SAMPLE_RESULT,
+          companies: [LEIDOS_COMPANY, { ...LEIDOS_COMPANY, name: 'PageTwoCo' }],
+          hasMore: false,
+        }),
+      });
+    }) as unknown as typeof fetch;
+
+    await user.click(loadMoreButton);
+
+    await waitFor(() => {
+      expect(screen.getByText('PageTwoCo')).toBeInTheDocument();
+    });
+    // The original company is still shown — load-more extends the list,
+    // it doesn't replace it with only the new page's content.
+    expect(screen.getByText('Leidos')).toBeInTheDocument();
+    expect(fetchCalls[fetchCalls.length - 1]).toContain('page=2');
+    // hasMore is now false, so the control disappears.
+    expect(screen.queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the currently-shown results visible if "load more" itself fails', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...SAMPLE_RESULT, hasMore: true }),
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({ error: 'Search failed — try again' }),
+    }) as unknown as typeof fetch;
+
+    await user.click(screen.getByRole('button', { name: /^load more$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/could not load more/i);
+    });
+    // The existing result set is untouched by the load-more failure — a
+    // load-more request must not wipe currently-shown results the way a
+    // fresh search's error path does.
+    expect(screen.getByText('Leidos')).toBeInTheDocument();
+  });
+
+  it('does not show "Load more" when hasMore is false', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => SAMPLE_RESULT,
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
   });
 });

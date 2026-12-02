@@ -62,4 +62,11 @@ export interface SearchQuery {
 export interface SearchResult {
   query: SearchQuery;
   companies: Company[];
+  /**
+   * True if Adzuna reports more matching jobs beyond what's been fetched so
+   * far — the frontend should offer "load more" when this is true. Each
+   * additional page costs a real Adzuna call (docs/SPEC.md §7), so this
+   * isn't fetched speculatively.
+   */
+  hasMore: boolean;
 }

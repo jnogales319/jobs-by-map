@@ -56,6 +56,15 @@ describe('GET /api/search — validation', () => {
     });
     expect(response.status).toBe(400);
   });
+
+  it.each(['-1', '0', '1.5', 'abc'])('rejects an invalid page value "%s"', async (page) => {
+    const response = await request(createApp(FAKE_CREDENTIALS)).get('/api/search').query({
+      location: 'San Diego, CA',
+      titleFilter: 'Software Developer',
+      page,
+    });
+    expect(response.status).toBe(400);
+  });
 });
 
 describe('GET /api/search — happy path (network stubbed, no live calls)', () => {
@@ -119,6 +128,63 @@ describe('GET /api/search — happy path (network stubbed, no live calls)', () =
       name: 'Leidos',
       matchedJobs: [{ title: 'Software Engineer' }],
     });
+  });
+
+  it("reports hasMore: true when Adzuna's totalCount exceeds what has been fetched, and fetches the requested page", async () => {
+    const adzunaCalls: string[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = input.toString();
+
+      if (url.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [{ lat: '32.7157', lon: '-117.1611' }],
+        } as Response;
+      }
+
+      if (url.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            count: 120,
+            results: [
+              {
+                title: 'Software Engineer',
+                redirect_url: 'https://example.com/apply/1',
+                company: { display_name: 'Leidos' },
+                location: { display_name: 'San Diego, San Diego County' },
+                latitude: 32.726967,
+                longitude: -117.164709,
+              },
+            ],
+          }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url}`);
+    }) as typeof fetch;
+
+    const first = await request(createApp(FAKE_CREDENTIALS)).get('/api/search').query({
+      location: 'San Diego, CA',
+      titleFilter: 'Software Developer',
+    });
+    expect(first.status).toBe(200);
+    expect(first.body.hasMore).toBe(true);
+
+    const second = await request(createApp(FAKE_CREDENTIALS)).get('/api/search').query({
+      location: 'San Diego, CA',
+      titleFilter: 'Software Developer',
+      page: '2',
+    });
+    expect(second.status).toBe(200);
+    expect(adzunaCalls).toHaveLength(2);
+    expect(new URL(adzunaCalls[1]!).pathname).toContain('/search/2');
   });
 
   it('excludes a defense company when excludeDefense=true is requested', async () => {

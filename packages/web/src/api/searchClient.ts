@@ -10,12 +10,14 @@ import type { SearchQuery, SearchResult } from '@jobs-by-map/shared';
 export async function fetchSearchResults(
   query: SearchQuery,
   signal?: AbortSignal,
+  page = 1,
 ): Promise<SearchResult> {
   const params = new URLSearchParams({
     location: query.location,
     titleFilter: query.titleFilter,
     rangeMiles: String(query.rangeMiles),
     ...(query.excludeDefense && { excludeDefense: 'true' }),
+    ...(page > 1 && { page: String(page) }),
   });
 
   const response = await fetch(`/api/search?${params.toString()}`, {

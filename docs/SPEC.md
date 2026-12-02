@@ -218,10 +218,11 @@ precise matching logic even though both live in the same cluster definition.
       recall — a single 50-result page still can't guarantee completeness for a very high-volume
       search term in a dense area. Not pursued further for v1 (pagination would fix it but costs
       real calls on a rate-limited key — see §9).
-    - The query fetches a single page (`results_per_page=50`) rather than paginating — more pages
-      means more Adzuna calls, which is real call-budget cost on a rate-limited key, not just
-      latency. **50 is Adzuna's actual hard cap, empirically confirmed** (requesting
-      `results_per_page=100` against a real query still returned exactly 50) — not an estimate.
+    - A search fetches a single page (`results_per_page=50`) by default — more pages means more
+      Adzuna calls, which is real call-budget cost on a rate-limited key, not just latency. **50
+      is Adzuna's actual hard cap, empirically confirmed** (requesting `results_per_page=100`
+      against a real query still returned exactly 50) — not an estimate. "Load more" (below) is
+      the explicit, on-request way to fetch additional pages; nothing paginates automatically.
 - **Query-location geocoding:** Adzuna's own lat/long is area-centroid precision for _job
   postings_, not a geocode of the _query_ location (§3.1a) — we need our own coordinate for the
   query location to compute real distances against results and enforce our own range filter,
@@ -257,6 +258,34 @@ precise matching logic even though both live in the same cluster definition.
     live call. TTL is **45 minutes** (midpoint of the "~30-60 minute" target) — long enough that
     back-to-back identical searches in one sitting don't re-hit Adzuna, short enough that a user
     returning later the same day still sees newly posted roles.
+- **"Load more" pagination.** Adzuna's 50-results-per-page cap (confirmed above) means a search
+  only ever saw page 1, even when Adzuna's own `count` reported far more matches existed. The
+  provider cache entry now tracks accumulated jobs across however many pages have actually been
+  fetched (`pagesFetched`), plus Adzuna's reported `totalCount`, instead of holding just one
+  page's worth. `/api/search` takes an optional `page` param (default 1); the response carries a
+  `hasMore` flag (`pagesFetched * 50 < totalCount`) so the frontend knows whether to offer a "Load
+  more" control at all.
+  - Fetching "page N" never re-fetches pages already cached: if the cached ceiling radius still
+    covers the request and enough pages are already accumulated (or no more exist, per
+    `totalCount`), it's a no-op — no wasted Adzuna call. Otherwise, exactly **one** additional page
+    is fetched (the next unfetched one, at the same `where`/`distance`/`what_or` as the original
+    search) and appended to the cached entry — never more than one Adzuna call per "load more"
+    click.
+  - A **wider range** (exceeding the cached ceiling) is a genuinely different Adzuna result set —
+    that resets pagination and refetches fresh at page 1 rather than appending to a now-stale
+    generation of pages.
+  - Frontend: a "Load more" button at the bottom of the results list (`ResultsList.tsx`), shown
+    only when `hasMore` is true. Deliberately **does not** share the main search's loading/error
+    state — a "load more" request is additive, not a replacement search, so a failure (or the
+    in-flight state while it's loading) never clears the results already on screen. It does share
+    the same `AbortController`-based cancellation as a fresh search (only one network operation is
+    ever "the current one"), so submitting a brand-new search correctly cancels a still-pending
+    "load more" and vice versa.
+  - **Honest limitation, stated plainly, not hidden:** "load more" extends how far a user can dig,
+    but each additional page still costs a real Adzuna call, and a very large `totalCount`
+    (8,094 was observed for an unfiltered local search) means a user who keeps clicking "load
+    more" burns through call budget fast on a rate-limited free-tier key. That's an inherent
+    tradeoff of the provider's pricing/rate-limit model, not a bug.
 - **Company/ATS registry data** (if/when ATS adapters are added): a JSON file checked into the
   repo — doesn't require a database.
 - **Defense/DoD/military exclusion** (optional, default **off** — §4). San Diego has a heavy
@@ -319,9 +348,9 @@ precise matching logic even though both live in the same cluster definition.
   posting data).
 - Sort by posted date (data too unreliable to commit to).
 - Persisted/shared caching across users, any database, auth.
-- Pagination through additional Adzuna result pages beyond the first (§7) — a dense metro's
-  relevant postings could exceed one page; accepted for v1 given real per-call cost on a
-  rate-limited key, not pursued until it's shown to actually matter in practice.
+- Automatic/greedy pagination (looping through every available Adzuna page without explicit user
+  action) — §7's "load more" fetches exactly one additional page per click, on request; it never
+  fetches ahead speculatively, since each page is a real call-budget cost on a rate-limited key.
 - Commute-time-based distance (traffic-aware "minutes away").
 
 ## 10. Future extensions (post-v1, order not committed)
@@ -362,7 +391,8 @@ precise matching logic even though both live in the same cluster definition.
 | Query-location geocoding             | Nominatim (OSM), no API key; in-process cache keyed by location string, with no TTL at all                                                                                                                                                                                                                                         | Adzuna's own coordinates are for job postings, not the query location (§3.1a) — a separate geocode is needed to compute real distances and self-enforce the range filter. Matches the no-paid-key posture already chosen for the map. Coordinates for a given location string don't change, so unlike the provider-response cache below, this one is intentionally permanent for the process's lifetime, not TTL'd.                                                                                                                                                               |
 | Adzuna `what` param                  | Dropped entirely — never sent                                                                                                                                                                                                                                                                                                      | Letting Adzuna's own fuzzy text match pre-filter which jobs we fetch, before our own alias-cluster matcher ever saw them, defeated the point of having that matcher and could silently drop a company's only office-evidence posting. 100% of precise discipline matching is ours — but see the `what_or` row below for the recall problem this created.                                                                                                                                                                                                                          |
 | Adzuna `what_or` param               | Reintroduced as a coarse, OR-matched pre-filter — cluster/filter keywords, not the raw titleFilter text                                                                                                                                                                                                                            | Dropping `what` combined with the (now-confirmed) 50-result hard cap meant an unfiltered fetch drew from every job category, not the target discipline — empirically, ~3 expected matches in a 50-result sample vs. ~470 actually existing for "software engineer" locally. `what_or`'s confirmed OR semantics narrow the one affordable page toward relevance without reintroducing `what`'s precision problem; titleMatcher.ts stays the authoritative filter on top. Doesn't fully solve recall for a very high-volume term in a dense area — accepted, documented limitation. |
-| Adzuna single-page fetch             | `results_per_page=50` (confirmed Adzuna's actual hard cap via a live call), no pagination                                                                                                                                                                                                                                          | Explicit and deliberate rather than silently defaulting — pagination means more Adzuna calls, real cost on a rate-limited key. Accepted truncation risk for a dense metro; tracked in §9 as a cuttable-for-now feature, not ignored.                                                                                                                                                                                                                                                                                                                                              |
+| Adzuna single-page fetch             | `results_per_page=50` (confirmed Adzuna's actual hard cap via a live call); one page per search by default, explicit "load more" for additional pages                                                                                                                                                                              | Explicit and deliberate rather than silently defaulting — pagination means more Adzuna calls, real cost on a rate-limited key. Automatic/greedy pagination stays cut (§9); on-request "load more" is implemented — see the row below.                                                                                                                                                                                                                                                                                                                                             |
+| "Load more" pagination               | Provider cache tracks accumulated jobs + pagesFetched + totalCount per key; `/api/search` takes an optional `page`, returns `hasMore`; fetches exactly one next-unfetched page per request, never re-fetching an already-cached page; a wider range resets to page 1 fresh                                                         | Lets a user see beyond Adzuna's 50-result cap without wasting a call re-fetching a page already held. Kept to one page per request deliberately — each page is a real, budget-costing Adzuna call on a rate-limited key, so nothing fetches ahead speculatively.                                                                                                                                                                                                                                                                                                                  |
 | Provider-response cache key/ceiling  | Keyed on provider+location+the `what_or` keyword set (not radius, not the raw titleFilter text); always fetched at a 50mi ceiling (or the requested range, if wider), re-filtered locally per request; refetch with a widened ceiling if a request exceeds the cached one; concurrent identical requests share one in-flight fetch | Range enforcement already happens in our own distance math, so caching per exact radius caused a miss on every range tweak. Keying on the what_or keyword set (not raw title text) means same-cluster filters still share a cache entry, while a filter that genuinely changes the fetch correctly gets its own; in-flight dedup avoids a double-click or two tabs each triggering a separate live call.                                                                                                                                                                          |
 | Provider-response cache TTL          | 45 minutes                                                                                                                                                                                                                                                                                                                         | Midpoint of the "~30-60 minute" target: long enough that repeated searches in one sitting don't re-hit Adzuna, short enough that newly posted roles show up again within the same day.                                                                                                                                                                                                                                                                                                                                                                                            |
 | Geocode + provider fetch concurrency | Run with `Promise.all`, not sequentially                                                                                                                                                                                                                                                                                           | The two calls are independent (one depends on neither's result) — running them concurrently pays the max of the two round-trips instead of their sum.                                                                                                                                                                                                                                                                                                                                                                                                                             |

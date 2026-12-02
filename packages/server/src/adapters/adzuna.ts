@@ -20,7 +20,7 @@ import type { Coordinates } from '@jobs-by-map/shared';
  * carry more (salary, category, etc.) that we deliberately ignore for now.
  */
 
-const ADZUNA_BASE_URL = 'https://api.adzuna.com/v1/api/jobs/us/search/1';
+const ADZUNA_SEARCH_BASE_URL = 'https://api.adzuna.com/v1/api/jobs/us/search';
 
 export interface AdzunaCredentials {
   appId: string;
@@ -52,6 +52,13 @@ export interface AdzunaSearchParams {
   /** Miles. Confirmed working empirically (§3.1a) — omit to use Adzuna's implicit default. */
   distanceMiles?: number;
   resultsPerPage?: number;
+  /**
+   * Adzuna's own page number (1-based), part of the URL path rather than a
+   * query param. Defaults to 1. Used by the "load more" flow
+   * (search/searchPipeline.ts) to fetch specifically the next unfetched
+   * page for an existing search rather than re-fetching page 1.
+   */
+  page?: number;
 }
 
 interface AdzunaRawJob {
@@ -100,7 +107,8 @@ export function buildAdzunaSearchUrl(
   params: AdzunaSearchParams,
   credentials: AdzunaCredentials,
 ): string {
-  const url = new URL(ADZUNA_BASE_URL);
+  const page = params.page ?? 1;
+  const url = new URL(`${ADZUNA_SEARCH_BASE_URL}/${page}`);
   url.searchParams.set('app_id', credentials.appId);
   url.searchParams.set('app_key', credentials.appKey);
   url.searchParams.set('where', params.where);
