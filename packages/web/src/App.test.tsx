@@ -57,7 +57,9 @@ describe('App', () => {
   async function search(user: ReturnType<typeof userEvent.setup>) {
     await user.type(screen.getByLabelText(/location/i), 'San Diego, CA');
     await user.type(screen.getByLabelText(/job title filter/i), 'Software Developer');
-    await user.click(screen.getByRole('button', { name: /search/i }));
+    // Exact match — App now also renders a "Hide search form" toggle, whose
+    // accessible name a loose /search/i would also match.
+    await user.click(screen.getByRole('button', { name: /^search$/i }));
   }
 
   it('shows a loading state, then renders the real results from /api/search', async () => {
@@ -368,5 +370,29 @@ describe('App', () => {
     expect(cached?.page).toBe(2);
     expect(cached?.hasMore).toBe(false);
     expect(cached?.companies.map((c) => c.name)).toEqual(['Leidos', 'PageTwoCo']);
+  });
+
+  it('hides the search form behind a toggle, and shows it again without losing what was typed', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.type(screen.getByLabelText(/job title filter/i), 'Draft, not yet submitted');
+
+    const toggle = screen.getByRole('button', { name: /hide search form/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(toggle);
+    expect(screen.getByLabelText(/job title filter/i)).not.toBeVisible();
+    expect(screen.getByRole('button', { name: /show search form/i })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    // Toggling back shows the form again with the draft input intact — the
+    // form stays mounted (hidden via the `hidden` attribute) specifically so
+    // this isn't lost, unlike it would be if the form were unmounted.
+    await user.click(screen.getByRole('button', { name: /show search form/i }));
+    expect(screen.getByLabelText(/job title filter/i)).toBeVisible();
+    expect(screen.getByLabelText(/job title filter/i)).toHaveValue('Draft, not yet submitted');
   });
 });

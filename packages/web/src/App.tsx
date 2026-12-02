@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { Company, Coordinates, SearchQuery } from '@jobs-by-map/shared';
 import { SearchForm } from './components/SearchForm.tsx';
 import { ResultsList } from './components/ResultsList.tsx';
@@ -37,6 +37,15 @@ function centerFromCompanies(companies: Company[], fallback: Coordinates): Coord
 }
 
 function App() {
+  const formPanelId = useId();
+  // Collapsing the form frees up page-level vertical space so the (already
+  // fixed-height, independently-scrolling) results list below needs less
+  // outer-page scrolling to come fully into view — raised in manual
+  // testing as the form+list together often exceeding one screen. Toggled
+  // via the `hidden` attribute, not conditional rendering, so SearchForm
+  // stays mounted and never loses whatever the user has typed but not yet
+  // submitted while the form is hidden.
+  const [isFormCollapsed, setIsFormCollapsed] = useState(false);
   // Read once, synchronously, at mount — so a returning visit shows its
   // last results immediately rather than flashing empty before an effect
   // would run. A cache miss (nothing stored, or a read failure) yields
@@ -175,12 +184,24 @@ function App() {
 
   return (
     <main>
-      <h1>Jobs by Map</h1>
-      <SearchForm
-        onSearch={handleSearch}
-        isLoading={status === 'loading'}
-        {...(cachedAtMount && { initialQuery: cachedAtMount.query })}
-      />
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+        <h1>Jobs by Map</h1>
+        <button
+          type="button"
+          onClick={() => setIsFormCollapsed((collapsed) => !collapsed)}
+          aria-expanded={!isFormCollapsed}
+          aria-controls={formPanelId}
+        >
+          {isFormCollapsed ? 'Show search form' : 'Hide search form'}
+        </button>
+      </div>
+      <div id={formPanelId} hidden={isFormCollapsed}>
+        <SearchForm
+          onSearch={handleSearch}
+          isLoading={status === 'loading'}
+          {...(cachedAtMount && { initialQuery: cachedAtMount.query })}
+        />
+      </div>
 
       {/* aria-live region: the loading/error state is announced to
           screen-reader users too, not just shown visually (docs/SPEC.md §8). */}

@@ -83,7 +83,7 @@ test('search happy path: loading state, then real results render', async ({ page
 
   await page.getByLabel(/location/i).fill('San Diego, CA');
   await page.getByLabel(/job title filter/i).fill('Software Developer');
-  await page.getByRole('button', { name: /search/i }).click();
+  await page.getByRole('button', { name: /^search$/i }).click();
 
   // Loading: the button disables and relabels, and the status region
   // announces it — an accessible equivalent, not just a visual change
@@ -113,7 +113,7 @@ test('search error path: a failed request shows an error message, not a silent f
 
   await page.getByLabel(/location/i).fill('asdf');
   await page.getByLabel(/job title filter/i).fill('Software Developer');
-  await page.getByRole('button', { name: /search/i }).click();
+  await page.getByRole('button', { name: /^search$/i }).click();
 
   await expect(page.getByRole('status')).toHaveText(/could not find a location/i);
   await expect(page.getByRole('button', { name: /^search$/i })).toBeEnabled();
