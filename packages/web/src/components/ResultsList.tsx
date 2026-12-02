@@ -52,7 +52,14 @@ export function ResultsList({
                 {/* h2, not h3 — nothing sits between this and the page's h1
                     (caught by the e2e a11y scan's heading-order check). */}
                 <h2>
-                  <a href={company.careersPageUrl}>{company.name}</a>
+                  {/* Opens in a new tab — this is actually the first matched
+                      job's own apply URL, not a real careers page (Adzuna has
+                      no such field); navigating away in-place would lose the
+                      search results behind it. */}
+                  <a href={company.careersPageUrl} target="_blank" rel="noopener noreferrer">
+                    {company.name}
+                    <span className="visually-hidden"> (opens in a new tab)</span>
+                  </a>
                 </h2>
                 {/* Distance is approximate — provider geocoding is area-centroid
                     precision, not per-listing (docs/SPEC.md §3.1a). */}
@@ -61,7 +68,11 @@ export function ResultsList({
                 <ul aria-label={`Matching jobs at ${company.name}`}>
                   {company.matchedJobs.map((job) => (
                     <li key={job.title}>
-                      <a href={job.applyUrl}>{job.title}</a> <span>({job.workArrangement})</span>
+                      <a href={job.applyUrl} target="_blank" rel="noopener noreferrer">
+                        {job.title}
+                        <span className="visually-hidden"> (opens in a new tab)</span>
+                      </a>{' '}
+                      <span>({job.workArrangement})</span>
                     </li>
                   ))}
                 </ul>
