@@ -96,6 +96,25 @@ const NEGATIVE_PHRASES = [
   'technical recruiter',
 ];
 
+// The bare "programmer" alias above is deliberately broad (a plain
+// "Programmer" posting should still count as a software role), but that
+// collides with manufacturing/machining titles using the same word for an
+// unrelated discipline — observed in real results: "CNC Programmer", "CMM
+// Programmer", and "Senior CNC Machinist / Programmer" (note: not even an
+// adjacent phrase, so a NEGATIVE_PHRASES entry alone can't catch it). Any of
+// these qualifier words appearing *anywhere* in a title alongside
+// "programmer" is treated as that different discipline instead — see
+// isNonSoftwareProgrammerTitle below.
+const PROGRAMMER_DISAMBIGUATION_WORDS = new Set(['cnc', 'cmm', 'plc', 'machinist']);
+
+function isNonSoftwareProgrammerTitle(normalizedTitle: string): boolean {
+  const tokens = normalizedTitle.split(' ');
+  return (
+    tokens.includes('programmer') &&
+    tokens.some((token) => PROGRAMMER_DISAMBIGUATION_WORDS.has(token))
+  );
+}
+
 function normalize(title: string): string {
   let normalized = title.toLowerCase();
   // Collapse all punctuation/hyphens/parens to spaces so "full-stack" and
@@ -163,6 +182,17 @@ export function matchesTitleFilter(jobTitle: string, titleFilter: string): boole
   }
 
   if (matchesNegativeList(normalizedJob, normalizedFilter)) {
+    return false;
+  }
+
+  // Same "don't reject a filter that's itself targeting this" symmetry as
+  // matchesNegativeList above — a filter that's ALSO a disambiguated
+  // non-software programmer title (e.g. "CNC Programmer") must still find
+  // one, even though it isn't a software role.
+  if (
+    isNonSoftwareProgrammerTitle(normalizedJob) &&
+    !isNonSoftwareProgrammerTitle(normalizedFilter)
+  ) {
     return false;
   }
 
