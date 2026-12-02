@@ -4,6 +4,7 @@ import { SearchForm } from './components/SearchForm.tsx';
 import { ResultsList } from './components/ResultsList.tsx';
 import { ResultsMap } from './components/ResultsMap.tsx';
 import { fetchSearchResults } from './api/searchClient.ts';
+import { readCachedSearch, writeCachedSearch } from './storage/resultsCache.ts';
 
 type SearchStatus = 'idle' | 'loading' | 'error';
 type LoadMoreStatus = 'idle' | 'loading' | 'error';
@@ -36,18 +37,33 @@ function centerFromCompanies(companies: Company[], fallback: Coordinates): Coord
 }
 
 function App() {
+  // Read once, synchronously, at mount — so a returning visit shows its
+  // last results immediately rather than flashing empty before an effect
+  // would run. A cache miss (nothing stored, or a read failure) yields
+  // `null`, and every piece of state below falls back to today's defaults.
+  const [cachedAtMount] = useState(() => readCachedSearch());
+
   const [highlightedCompany, setHighlightedCompany] = useState<string | null>(null);
-  const [companies, setCompanies] = useState<Company[]>([]);
-  const [center, setCenter] = useState<Coordinates>(DEFAULT_CENTER);
+  const [companies, setCompanies] = useState<Company[]>(cachedAtMount?.companies ?? []);
+  const [center, setCenter] = useState<Coordinates>(
+    cachedAtMount ? centerFromCompanies(cachedAtMount.companies, DEFAULT_CENTER) : DEFAULT_CENTER,
+  );
   const [status, setStatus] = useState<SearchStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [hasSearched, setHasSearched] = useState(cachedAtMount !== null);
+  // When the currently-shown results were fetched — restored from the
+  // cache at mount, or set fresh after every successful search/load-more.
+  // Never touched on a failed fetch (docs/SPEC.md: client-side cache) so a
+  // transient error doesn't cost the user their last known-good timestamp.
+  const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(
+    cachedAtMount?.fetchedAt ?? null,
+  );
   // "Load more" (docs/SPEC.md §7) state, deliberately separate from the
   // main search's status/errorMessage above — a load-more request is
   // additive, not a replacement search, so it must never wipe the
   // currently-shown results the way a fresh search's error path does.
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [page, setPage] = useState(cachedAtMount?.page ?? 1);
+  const [hasMore, setHasMore] = useState(cachedAtMount?.hasMore ?? false);
   const [loadMoreStatus, setLoadMoreStatus] = useState<LoadMoreStatus>('idle');
   // Tracks the in-flight request so a new search (or load-more) can cancel
   // a still-pending older one — otherwise, whichever response resolves
@@ -57,7 +73,9 @@ function App() {
   const pendingRequestRef = useRef<AbortController | null>(null);
   // handleLoadMore needs to resubmit the same query the last search used —
   // the user doesn't re-fill the form to see more of the same search.
-  const currentQueryRef = useRef<SearchQuery | null>(null);
+  // Seeded from the cache so "Load more" works on a restored view without
+  // requiring a fresh search first.
+  const currentQueryRef = useRef<SearchQuery | null>(cachedAtMount?.query ?? null);
 
   async function handleSearch(query: SearchQuery) {
     pendingRequestRef.current?.abort();
@@ -71,11 +89,20 @@ function App() {
 
     try {
       const result = await fetchSearchResults(query, controller.signal);
+      const fetchedAt = new Date().toISOString();
       setCompanies(result.companies);
       setCenter(centerFromCompanies(result.companies, DEFAULT_CENTER));
       setStatus('idle');
       setPage(1);
       setHasMore(result.hasMore);
+      setLastFetchedAt(fetchedAt);
+      writeCachedSearch({
+        query,
+        companies: result.companies,
+        page: 1,
+        hasMore: result.hasMore,
+        fetchedAt,
+      });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         // Superseded by a newer search — not a real failure, and that newer
@@ -119,11 +146,22 @@ function App() {
       // (page 1 + ... + nextPage) regrouped into companies — replacing
       // state with it is correct, not a naive array-append, since a
       // company already shown might now have additional matchedJobs too.
+      // The cache write below follows the same logic: it stores this same
+      // accumulated snapshot, not a delta to append to anything.
+      const fetchedAt = new Date().toISOString();
       setCompanies(result.companies);
       setCenter(centerFromCompanies(result.companies, DEFAULT_CENTER));
       setPage(nextPage);
       setHasMore(result.hasMore);
       setLoadMoreStatus('idle');
+      setLastFetchedAt(fetchedAt);
+      writeCachedSearch({
+        query,
+        companies: result.companies,
+        page: nextPage,
+        hasMore: result.hasMore,
+        fetchedAt,
+      });
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') {
         return; // superseded by a newer search/load-more — nothing to update
@@ -138,7 +176,11 @@ function App() {
   return (
     <main>
       <h1>Jobs by Map</h1>
-      <SearchForm onSearch={handleSearch} isLoading={status === 'loading'} />
+      <SearchForm
+        onSearch={handleSearch}
+        isLoading={status === 'loading'}
+        {...(cachedAtMount && { initialQuery: cachedAtMount.query })}
+      />
 
       {/* aria-live region: the loading/error state is announced to
           screen-reader users too, not just shown visually (docs/SPEC.md §8). */}
@@ -153,6 +195,21 @@ function App() {
           hasSearched &&
           `${companies.length} ${companies.length === 1 ? 'company' : 'companies'} found.`}
       </p>
+
+      {/* Same visibility condition as the result-count text above, so this
+          caption never shows alongside an error or an empty "no companies
+          found" state — it just tracks whatever's currently on screen,
+          whether that's a fresh fetch or results restored from a prior
+          visit (packages/web/src/storage/resultsCache.ts). */}
+      {status === 'idle' &&
+        loadMoreStatus !== 'error' &&
+        hasSearched &&
+        companies.length > 0 &&
+        lastFetchedAt && (
+          <p style={{ margin: '0.2rem 0 0', fontSize: '0.85em', color: 'var(--muted-text-color)' }}>
+            Results from {new Date(lastFetchedAt).toLocaleString()}
+          </p>
+        )}
 
       <div
         style={{

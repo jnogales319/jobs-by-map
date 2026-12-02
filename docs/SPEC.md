@@ -290,6 +290,25 @@ precise matching logic even though both live in the same cluster definition.
     (8,094 was observed for an unfiltered local search) means a user who keeps clicking "load
     more" burns through call budget fast on a rate-limited free-tier key. That's an inherent
     tradeoff of the provider's pricing/rate-limit model, not a bug.
+- **Client-side results persistence.** The most recent search's results, the query that produced
+  them, and when they were fetched are written to the browser's `localStorage`
+  (`packages/web/src/storage/resultsCache.ts`), so returning to the site shows the same results
+  (and the same search form) without re-searching, and displays a "Results from &lt;timestamp&gt;"
+  caption. This is a **single slot**, not a history — a new search's successful response
+  overwrites it outright, same as it overwrites `App`'s in-memory state. It's distinct from the
+  server-side provider-response cache above: that one is in-process, keyed by query, and shared
+  across requests on the server; this one is per-browser and only ever holds the one most-recently
+  viewed search.
+  - Written on every successful fresh search or "load more" (the "load more" write stores the same
+    already-accumulated company set the response carries — see above — not a client-side append).
+  - **Left untouched on a failed fetch**, fresh search or "load more" alike — a transient error
+    shouldn't cost the user their last known-good results/timestamp on the next reload, mirroring
+    "load more"'s existing never-clear-what's-on-screen rule.
+  - **No TTL/expiry.** Staleness is surfaced only via the displayed timestamp, never auto-cleared —
+    the user decides whether to re-search. (The 45-minute server-side provider cache above still
+    governs whether a re-search actually re-hits Adzuna or not.)
+  - A read/write failure (storage disabled, quota exceeded, corrupt stored JSON) is swallowed:
+    this is a nice-to-have, never allowed to block or break a search.
 - **Company/ATS registry data** (if/when ATS adapters are added): a JSON file checked into the
   repo — doesn't require a database.
 - **Defense/DoD/military exclusion** (optional, default **off** — §4). San Diego has a heavy
@@ -351,11 +370,15 @@ precise matching logic even though both live in the same cluster definition.
 - Address-level geocoding precision (city-level is accepted as the practical ceiling given
   posting data).
 - Sort by posted date (data too unreliable to commit to).
-- Persisted/shared caching across users, any database, auth.
+- Persisted/shared caching across users, any database, auth. (The client-side `localStorage`
+  results cache added in §7 doesn't count — it's per-browser, single-slot, and holds no server
+  state.)
 - Automatic/greedy pagination (looping through every available Adzuna page without explicit user
   action) — §7's "load more" fetches exactly one additional page per click, on request; it never
   fetches ahead speculatively, since each page is a real call-budget cost on a rate-limited key.
 - Commute-time-based distance (traffic-aware "minutes away").
+- Search history / multiple saved searches / cross-device sync of cached results — §7's client-side
+  cache deliberately holds only the single most-recent search.
 
 ## 10. Future extensions (post-v1, order not committed)
 
@@ -405,6 +428,7 @@ precise matching logic even though both live in the same cluster definition.
 | Office qualification scope           | Evaluated over all of a company's jobs in the result set, not just title-matching ones — but a company is still excluded if its `matchedJobs` ends up empty                                                                                                                                                                        | Office existence is a location fact independent of which specific posting states it (§3.1), but a row with zero matched jobs has nothing to show for the query (§1) — both a qualifying office and at least one matched job are required.                                                                                                                                                                                                                                                                                                                                         |
 | Careers-page URL                     | First matched job's own apply URL, used as a stand-in                                                                                                                                                                                                                                                                              | Adzuna has no canonical careers-page field; a real lookup (deriving a domain and guessing a path) is out of scope for v1 — a known, flagged-in-code simplification, not a permanent answer.                                                                                                                                                                                                                                                                                                                                                                                       |
 | Defense/DoD/military exclusion       | Entirely local (company denylist + text keyword heuristic), optional, default off; `what_exclude` investigated but not wired in                                                                                                                                                                                                    | Confirmed no employer-exclude param and no defense category exist on Adzuna's side; `what_exclude` alone would miss defense-adjacent companies that don't name it in the text, and its multi-term semantics weren't verified. Our own code has to be authoritative here, not Adzuna.                                                                                                                                                                                                                                                                                              |
+| Client-side results persistence      | `localStorage`, single most-recent-search slot (query + companies + page + hasMore + fetchedAt); written on every successful search/load-more, left untouched on a failed fetch; no TTL — staleness shown via a displayed timestamp only                                                                                           | Cookies' ~4KB budget and per-request round-trip don't fit a payload of companies+jobs that's never sent to the server. Single-slot matches "the most recent set of results," not a search history. Leaving a failed fetch's write untouched mirrors "load more"'s existing never-clear-what's-on-screen rule, extended to persistence; no TTL because the displayed timestamp already tells the user how stale it is.                                                                                                                                                             |
 
 ## 12. Open items to confirm before/at scaffold time
 

@@ -33,13 +33,20 @@ interface SearchFormProps {
   onSearch: (query: SearchQuery) => void;
   /** Disables the form and swaps the button label while a search is in flight. */
   isLoading?: boolean;
+  /**
+   * Pre-fills the form from a previously-run (possibly cached-from-a-prior-
+   * visit) query. Read only at mount — App has one value for this by the
+   * time SearchForm first renders, so a later change wouldn't have
+   * anywhere to come from.
+   */
+  initialQuery?: SearchQuery;
 }
 
-export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
-  const [location, setLocation] = useState('');
-  const [rangeMiles, setRangeMiles] = useState(DEFAULT_RANGE_MILES);
-  const [titleFilter, setTitleFilter] = useState('');
-  const [excludeDefense, setExcludeDefense] = useState(false);
+export function SearchForm({ onSearch, isLoading = false, initialQuery }: SearchFormProps) {
+  const [location, setLocation] = useState(initialQuery?.location ?? '');
+  const [rangeMiles, setRangeMiles] = useState(initialQuery?.rangeMiles ?? DEFAULT_RANGE_MILES);
+  const [titleFilter, setTitleFilter] = useState(initialQuery?.titleFilter ?? '');
+  const [excludeDefense, setExcludeDefense] = useState(initialQuery?.excludeDefense ?? false);
 
   const locationId = useId();
   const rangeId = useId();

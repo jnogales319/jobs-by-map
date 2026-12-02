@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Company } from '@jobs-by-map/shared';
 import App from './App.tsx';
+import { readCachedSearch, writeCachedSearch } from './storage/resultsCache.ts';
 
 // Stubbed so the map's `center` prop is directly assertable (DEFAULT_CENTER
 // vs. a result-derived center) without depending on react-leaflet/jsdom
@@ -47,6 +49,9 @@ describe('App', () => {
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    // App reads/writes localStorage (session-to-session results cache) —
+    // clear it so one test's cached search can't leak into the next.
+    localStorage.clear();
   });
 
   async function search(user: ReturnType<typeof userEvent.setup>) {
@@ -267,5 +272,101 @@ describe('App', () => {
     });
 
     expect(screen.queryByRole('button', { name: /load more/i })).not.toBeInTheDocument();
+  });
+
+  it('restores a previously-cached search on mount, with no network request', async () => {
+    writeCachedSearch({
+      query: SAMPLE_RESULT.query,
+      companies: SAMPLE_RESULT.companies as Company[],
+      page: 1,
+      hasMore: false,
+      fetchedAt: '2026-01-01T12:00:00.000Z',
+    });
+    globalThis.fetch = vi.fn() as unknown as typeof fetch;
+
+    render(<App />);
+
+    expect(screen.getByText('Leidos')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent(/1 company found/i);
+    expect(screen.getByText(/results from/i)).toHaveTextContent(
+      new Date('2026-01-01T12:00:00.000Z').toLocaleString(),
+    );
+    expect(screen.getByLabelText(/location/i)).toHaveValue(SAMPLE_RESULT.query.location);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('writes a successful search to the cache', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => SAMPLE_RESULT,
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    const cached = readCachedSearch();
+    expect(cached?.query).toEqual(expect.objectContaining(SAMPLE_RESULT.query));
+    expect(cached?.companies).toEqual(SAMPLE_RESULT.companies);
+    expect(cached?.page).toBe(1);
+  });
+
+  it('leaves a previously-cached search untouched when a fresh search fails', async () => {
+    writeCachedSearch({
+      query: SAMPLE_RESULT.query,
+      companies: SAMPLE_RESULT.companies as Company[],
+      page: 1,
+      hasMore: false,
+      fetchedAt: '2026-01-01T12:00:00.000Z',
+    });
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      json: async () => ({ error: 'Could not find a location matching "asdf"' }),
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/could not find a location/i);
+    });
+
+    expect(readCachedSearch()?.fetchedAt).toBe('2026-01-01T12:00:00.000Z');
+  });
+
+  it('updates the cached entry when "load more" succeeds', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ...SAMPLE_RESULT, hasMore: true }),
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ...SAMPLE_RESULT,
+        companies: [LEIDOS_COMPANY, { ...LEIDOS_COMPANY, name: 'PageTwoCo' }],
+        hasMore: false,
+      }),
+    }) as unknown as typeof fetch;
+
+    await user.click(screen.getByRole('button', { name: /^load more$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('PageTwoCo')).toBeInTheDocument();
+    });
+
+    const cached = readCachedSearch();
+    expect(cached?.page).toBe(2);
+    expect(cached?.hasMore).toBe(false);
+    expect(cached?.companies.map((c) => c.name)).toEqual(['Leidos', 'PageTwoCo']);
   });
 });
