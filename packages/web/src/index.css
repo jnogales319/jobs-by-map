@@ -1,5 +1,21 @@
 :root {
   color-scheme: light dark;
+  /* Muted/secondary text color (e.g. the exclude-defense hint caption) —
+   * verified via the WCAG relative-luminance formula, not picked by eye:
+   * #595959 on white is ~7.0:1, #b0b0b0 on black is ~9.7:1, both clearing
+   * the 4.5:1 minimum for normal text with real margin. A single static
+   * value can't satisfy both — color-scheme: light dark means the actual
+   * rendered background depends on the viewer's own OS/browser
+   * preference (manual testing only ever saw the dark-mode rendering;
+   * CI's axe scan renders light, so both needed checking, not just one).
+   */
+  --muted-text-color: #595959;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --muted-text-color: #b0b0b0;
+  }
 }
 
 * {

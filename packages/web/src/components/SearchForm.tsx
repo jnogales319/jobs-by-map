@@ -75,8 +75,18 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
         {/* Best-effort, not a guarantee (docs/SPEC.md §7) — a small,
             incomplete company-name list plus a text keyword heuristic, so
             it can miss some defense-adjacent jobs and occasionally flag an
-            unrelated one. */}
-        <p id={`${excludeDefenseId}-hint`}>
+            unrelated one. Styled as a caption (smaller, muted, tight to the
+            checkbox) so it visually reads as "about that control" rather
+            than an unrelated paragraph of body text — the plain <p> it
+            started as didn't (caught in manual testing). */}
+        <p
+          id={`${excludeDefenseId}-hint`}
+          style={{
+            margin: '0.25rem 0 0 1.6rem',
+            fontSize: '0.85em',
+            color: 'var(--muted-text-color)',
+          }}
+        >
           Best-effort filter — may miss some defense-related postings or occasionally exclude an
           unrelated one.
         </p>
