@@ -59,7 +59,10 @@ itself rather than trusting the provider's own filtering. The frontend calls
 this endpoint directly — no more sample data — with a loading/error state on
 the search form. The most recent search's results persist across visits via
 `localStorage` (`docs/SPEC.md` §7), with a "Results from ..." timestamp shown
-alongside them.
+alongside them. A Nominatim-geocodable location Adzuna's own coarser `where`
+resolver can't recognize (e.g. a real neighborhood/submarket) falls back to a
+derived postcode/city, retried once (`docs/SPEC.md` §7), instead of silently
+reporting zero results.
 
 Known v1 gaps carried over from `docs/SPEC.md`: distance is area-centroid
 precision at best (§3.1a), a remote-first company with zero city-tagged

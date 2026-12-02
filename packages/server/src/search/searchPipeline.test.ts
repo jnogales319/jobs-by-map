@@ -559,3 +559,283 @@ describe('runSearch — pagination / "load more" (docs/SPEC.md §7)', () => {
     expect(result.companies.map((c) => c.name)).toEqual(['Leidos']);
   });
 });
+
+describe('runSearch — Adzuna where-resolution fallback (docs/SPEC.md §7)', () => {
+  beforeEach(() => {
+    clearGeocodeCacheForTests();
+    clearAdzunaCacheForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Unlike stubNetwork above (which answers Adzuna purely by page number),
+   * this responds by the `where` param actually sent — needed to simulate
+   * Adzuna resolving the raw query text to nothing while a broader
+   * Nominatim-derived fallback (e.g. a ZIP) resolves to real jobs.
+   */
+  function stubWhereDependentNetwork(options: {
+    nominatimAddress?: Record<string, string>;
+    adzunaResultsByWhere: Record<string, ReturnType<typeof adzunaJob>[]>;
+  }) {
+    const adzunaCalls: URL[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input.toString());
+
+      if (url.hostname.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [
+            {
+              lat: '32.9001382',
+              lon: '-117.1894572',
+              ...(options.nominatimAddress && { address: options.nominatimAddress }),
+            },
+          ],
+        } as Response;
+      }
+
+      if (url.hostname.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        const where = url.searchParams.get('where') ?? '';
+        const results = options.adzunaResultsByWhere[where] ?? [];
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ count: results.length, results }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+    }) as typeof fetch;
+
+    return { adzunaCalls };
+  }
+
+  it("retries with Nominatim's derived postcode when the raw query text returns zero Adzuna results", async () => {
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: {
+        suburb: 'Sorrento Mesa',
+        city: 'San Diego',
+        state: 'California',
+        postcode: '92121',
+      },
+      adzunaResultsByWhere: { '92121': [adzunaJob()] },
+    });
+
+    const result = await runSearch(
+      { location: 'Sorrento Mesa, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(2);
+    expect(adzunaCalls[0]!.searchParams.get('where')).toBe('Sorrento Mesa, CA');
+    expect(adzunaCalls[1]!.searchParams.get('where')).toBe('92121');
+    expect(result.companies).toHaveLength(1);
+    expect(result.companies[0]!.name).toBe('Leidos');
+    expect(result.hasMore).toBe(false);
+  });
+
+  it('does not retry when Nominatim offers no fallback — a genuinely empty area still reports zero results', async () => {
+    const { adzunaCalls } = stubWhereDependentNetwork({ adzunaResultsByWhere: {} });
+
+    const result = await runSearch(
+      { location: 'Nowhere, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(1);
+    expect(result.companies).toHaveLength(0);
+  });
+
+  it('does not retry when the derived fallback is the same text already tried', async () => {
+    // The user typed the ZIP directly — Nominatim's own postcode-derived
+    // fallback would just be that same ZIP again, so retrying would be a
+    // wasted, identical Adzuna call.
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: { postcode: '92121' },
+      adzunaResultsByWhere: {},
+    });
+
+    await runSearch(
+      { location: '92121', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(1);
+  });
+
+  it('caches the fallback-fetched result, so a repeated identical search does not retry again', async () => {
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: { postcode: '92121' },
+      adzunaResultsByWhere: { '92121': [adzunaJob()] },
+    });
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2);
+
+    await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2); // reuses the now-nonzero cached entry — no retry needed
+  });
+
+  it('does not retry forever when the fallback location is itself a genuine dead end', async () => {
+    // The fallback also comes back empty — a real "nothing here," not a
+    // resolution failure. A second identical search within the TTL should
+    // not pay for another fallback attempt once one has already been made.
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: { postcode: '92121' },
+      adzunaResultsByWhere: {},
+    });
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    const first = await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2); // primary + one fallback attempt
+    expect(first.companies).toHaveLength(0);
+
+    const second = await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2); // no further retries
+    expect(second.companies).toHaveLength(0);
+  });
+
+  it('"load more" reuses the fallback where that actually worked, not the raw query text that failed', async () => {
+    const adzunaCalls: URL[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input.toString());
+
+      if (url.hostname.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [
+            { lat: '32.9001382', lon: '-117.1894572', address: { postcode: '92121' } },
+          ],
+        } as Response;
+      }
+
+      if (url.hostname.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        const where = url.searchParams.get('where') ?? '';
+        const pageMatch = /\/search\/(\d+)/.exec(url.pathname);
+        const page = pageMatch ? Number(pageMatch[1]) : 1;
+
+        if (where === '92121') {
+          const results =
+            page === 1
+              ? [adzunaJob({ company: { display_name: 'Leidos' } })]
+              : [
+                  adzunaJob({
+                    company: { display_name: 'PageTwoCo' },
+                    redirect_url: 'https://example.com/apply/2',
+                  }),
+                ];
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({ count: 120, results }),
+          } as Response;
+        }
+
+        // The raw query text never resolves to anything, on any page — if
+        // "load more" regressed to re-sending it for page 2, this is what
+        // it would hit instead of the working fallback.
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ count: 0, results: [] }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+    }) as typeof fetch;
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    const first = await runSearch(query, FAKE_CREDENTIALS, 1);
+    expect(first.companies.map((c) => c.name)).toEqual(['Leidos']);
+    expect(first.hasMore).toBe(true);
+
+    const second = await runSearch(query, FAKE_CREDENTIALS, 2);
+
+    expect(second.companies.map((c) => c.name).sort()).toEqual(['Leidos', 'PageTwoCo']);
+    const page2Calls = adzunaCalls.filter((u) => /\/search\/2$/.test(u.pathname));
+    expect(page2Calls).toHaveLength(1);
+    expect(page2Calls[0]!.searchParams.get('where')).toBe('92121');
+  });
+
+  it('dedupes two concurrent fallback retries for the same zero-result query to one Adzuna call', async () => {
+    const adzunaCalls: URL[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input.toString());
+
+      if (url.hostname.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [
+            { lat: '32.9001382', lon: '-117.1894572', address: { postcode: '92121' } },
+          ],
+        } as Response;
+      }
+
+      if (url.hostname.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        const where = url.searchParams.get('where') ?? '';
+        // A real (short) delay on every Adzuna response — gives both
+        // concurrent runSearch calls time to reach their fallback-retry
+        // decision before either's fetch resolves, so this test actually
+        // exercises the race instead of passing by sheer luck.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const results = where === '92121' ? [adzunaJob()] : [];
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ count: results.length, results }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+    }) as typeof fetch;
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+
+    const [first, second] = await Promise.all([
+      runSearch(query, FAKE_CREDENTIALS),
+      runSearch(query, FAKE_CREDENTIALS),
+    ]);
+
+    const fallbackCalls = adzunaCalls.filter((u) => u.searchParams.get('where') === '92121');
+    expect(fallbackCalls).toHaveLength(1);
+    expect(first.companies).toHaveLength(1);
+    expect(second.companies).toHaveLength(1);
+  });
+});

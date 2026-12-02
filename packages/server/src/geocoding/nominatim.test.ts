@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GeocodeError, clearGeocodeCacheForTests, geocodeLocation } from './nominatim.js';
 
-function fakeFetch(results: Array<{ lat: string; lon: string }>, ok = true) {
+function fakeFetch(
+  results: Array<{ lat: string; lon: string; address?: Record<string, string> }>,
+  ok = true,
+) {
   return vi.fn().mockResolvedValue({
     ok,
     status: ok ? 200 : 500,
@@ -18,7 +21,7 @@ describe('geocodeLocation', () => {
   it('parses the first result into Coordinates', async () => {
     const fetchImpl = fakeFetch([{ lat: '32.7157', lon: '-117.1611' }]);
 
-    const coordinates = await geocodeLocation('San Diego, CA', fetchImpl);
+    const { coordinates } = await geocodeLocation('San Diego, CA', fetchImpl);
 
     expect(coordinates).toEqual({ latitude: 32.7157, longitude: -117.1611 });
   });
@@ -33,6 +36,15 @@ describe('geocodeLocation', () => {
 
     const [url] = fetchImpl.mock.calls[0] as [string];
     expect(url).toContain('countrycodes=us');
+  });
+
+  it('requests structured address details, needed to derive the Adzuna fallback', async () => {
+    const fetchImpl = fakeFetch([{ lat: '32.7157', lon: '-117.1611' }]);
+
+    await geocodeLocation('San Diego, CA', fetchImpl);
+
+    const [url] = fetchImpl.mock.calls[0] as [string];
+    expect(url).toContain('addressdetails=1');
   });
 
   it('sends a descriptive User-Agent header, per Nominatim usage policy', async () => {
@@ -86,5 +98,54 @@ describe('geocodeLocation', () => {
     }
 
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  describe('adzunaFallbackWhere', () => {
+    it('prefers a postcode when Nominatim returns one — Adzuna resolves ZIPs reliably', async () => {
+      const fetchImpl = fakeFetch([
+        {
+          lat: '32.9001382',
+          lon: '-117.1894572',
+          address: {
+            suburb: 'Sorrento Mesa',
+            city: 'San Diego',
+            state: 'California',
+            postcode: '92121',
+          },
+        },
+      ]);
+
+      const { adzunaFallbackWhere } = await geocodeLocation('Sorrento Mesa, CA', fetchImpl);
+
+      expect(adzunaFallbackWhere).toBe('92121');
+    });
+
+    it('falls back to city + state when no postcode is present (e.g. a city-level query)', async () => {
+      const fetchImpl = fakeFetch([
+        { lat: '32.7157', lon: '-117.1611', address: { city: 'San Diego', state: 'California' } },
+      ]);
+
+      const { adzunaFallbackWhere } = await geocodeLocation('San Diego, CA', fetchImpl);
+
+      expect(adzunaFallbackWhere).toBe('San Diego, California');
+    });
+
+    it('falls back to town/village + state when city is absent (small-town results)', async () => {
+      const fetchImpl = fakeFetch([
+        { lat: '1', lon: '2', address: { town: 'Smalltown', state: 'California' } },
+      ]);
+
+      const { adzunaFallbackWhere } = await geocodeLocation('Smalltown, CA', fetchImpl);
+
+      expect(adzunaFallbackWhere).toBe('Smalltown, California');
+    });
+
+    it('is null when Nominatim returns no usable address component at all', async () => {
+      const fetchImpl = fakeFetch([{ lat: '1', lon: '2' }]);
+
+      const { adzunaFallbackWhere } = await geocodeLocation('Somewhere', fetchImpl);
+
+      expect(adzunaFallbackWhere).toBeNull();
+    });
   });
 });
