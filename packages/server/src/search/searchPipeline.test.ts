@@ -711,4 +711,131 @@ describe('runSearch — Adzuna where-resolution fallback (docs/SPEC.md §7)', ()
     expect(adzunaCalls).toHaveLength(2); // no further retries
     expect(second.companies).toHaveLength(0);
   });
+
+  it('"load more" reuses the fallback where that actually worked, not the raw query text that failed', async () => {
+    const adzunaCalls: URL[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input.toString());
+
+      if (url.hostname.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [
+            { lat: '32.9001382', lon: '-117.1894572', address: { postcode: '92121' } },
+          ],
+        } as Response;
+      }
+
+      if (url.hostname.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        const where = url.searchParams.get('where') ?? '';
+        const pageMatch = /\/search\/(\d+)/.exec(url.pathname);
+        const page = pageMatch ? Number(pageMatch[1]) : 1;
+
+        if (where === '92121') {
+          const results =
+            page === 1
+              ? [adzunaJob({ company: { display_name: 'Leidos' } })]
+              : [
+                  adzunaJob({
+                    company: { display_name: 'PageTwoCo' },
+                    redirect_url: 'https://example.com/apply/2',
+                  }),
+                ];
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({ count: 120, results }),
+          } as Response;
+        }
+
+        // The raw query text never resolves to anything, on any page — if
+        // "load more" regressed to re-sending it for page 2, this is what
+        // it would hit instead of the working fallback.
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ count: 0, results: [] }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+    }) as typeof fetch;
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    const first = await runSearch(query, FAKE_CREDENTIALS, 1);
+    expect(first.companies.map((c) => c.name)).toEqual(['Leidos']);
+    expect(first.hasMore).toBe(true);
+
+    const second = await runSearch(query, FAKE_CREDENTIALS, 2);
+
+    expect(second.companies.map((c) => c.name).sort()).toEqual(['Leidos', 'PageTwoCo']);
+    const page2Calls = adzunaCalls.filter((u) => /\/search\/2$/.test(u.pathname));
+    expect(page2Calls).toHaveLength(1);
+    expect(page2Calls[0]!.searchParams.get('where')).toBe('92121');
+  });
+
+  it('dedupes two concurrent fallback retries for the same zero-result query to one Adzuna call', async () => {
+    const adzunaCalls: URL[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input.toString());
+
+      if (url.hostname.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [
+            { lat: '32.9001382', lon: '-117.1894572', address: { postcode: '92121' } },
+          ],
+        } as Response;
+      }
+
+      if (url.hostname.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        const where = url.searchParams.get('where') ?? '';
+        // A real (short) delay on every Adzuna response — gives both
+        // concurrent runSearch calls time to reach their fallback-retry
+        // decision before either's fetch resolves, so this test actually
+        // exercises the race instead of passing by sheer luck.
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        const results = where === '92121' ? [adzunaJob()] : [];
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ count: results.length, results }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+    }) as typeof fetch;
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+
+    const [first, second] = await Promise.all([
+      runSearch(query, FAKE_CREDENTIALS),
+      runSearch(query, FAKE_CREDENTIALS),
+    ]);
+
+    const fallbackCalls = adzunaCalls.filter((u) => u.searchParams.get('where') === '92121');
+    expect(fallbackCalls).toHaveLength(1);
+    expect(first.companies).toHaveLength(1);
+    expect(second.companies).toHaveLength(1);
+  });
 });

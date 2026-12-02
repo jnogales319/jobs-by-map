@@ -68,6 +68,15 @@ const RESULTS_PER_PAGE = 50;
 interface CachedProviderResult {
   /** The radius this cache entry was actually fetched at. */
   ceilingRadiusMiles: number;
+  /**
+   * The Adzuna `where` text that actually produced this entry — not
+   * necessarily `query.location` (a fallback retry may have discovered a
+   * different, working `where` for this generation). "Load more" reuses
+   * this for its next-page fetch instead of re-deriving `query.location`,
+   * so it doesn't silently re-hit the same broken raw text a fallback
+   * retry already worked around.
+   */
+  where: string;
   /** Jobs accumulated across every Adzuna page fetched so far for this key. */
   jobs: NormalizedAdzunaJob[];
   /** How many Adzuna pages have actually been fetched for this key. */
@@ -141,6 +150,7 @@ async function fetchPage(
   ).then((result) => {
     const entry: CachedProviderResult = {
       ceilingRadiusMiles,
+      where,
       jobs: [...previousJobs, ...result.jobs],
       pagesFetched: page,
       totalCount: result.totalCount,
@@ -248,15 +258,19 @@ async function getProviderResult(
   }
 
   // Ceiling is already sufficient; fetch exactly one page past what's cached.
+  // Reuses cached.where (not query.location) — if a fallback retry is what
+  // actually produced this generation, "load more" must keep using that
+  // same working where, not silently revert to the raw text that failed.
   const nextPage = cached.pagesFetched + 1;
   return await fetchPage(
     key,
     nextPage,
     ceilingRadiusMiles,
     cached.jobs,
-    query.location,
+    cached.where,
     whatOrTerms,
     credentials,
+    cached.fallbackAttempted,
   );
 }
 
@@ -276,6 +290,21 @@ async function refetchWithFallbackWhere(
   fallbackWhere: string,
 ): Promise<CachedProviderResult> {
   const { whatOrTerms, key, ceilingRadiusMiles } = cacheParamsFor(query);
+
+  // A concurrent sibling call (a double-click, or two tabs hitting the same
+  // zero-result location at once) may already be retrying this exact key —
+  // share its in-flight fetch rather than firing a second live Adzuna call,
+  // same invariant getProviderResult already upholds for the primary fetch.
+  const pending = pendingRequests.get(key);
+  if (pending) {
+    const entry = await pending;
+    if (entry.where === fallbackWhere && entry.ceilingRadiusMiles === ceilingRadiusMiles) {
+      return entry;
+    }
+    // Not what this call needed (e.g. an unrelated concurrent fetch for a
+    // different ceiling/where happened to share the key) — fetch it ourselves.
+  }
+
   return await fetchPage(
     key,
     1,
