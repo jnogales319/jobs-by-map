@@ -23,6 +23,18 @@ describe('geocodeLocation', () => {
     expect(coordinates).toEqual({ latitude: 32.7157, longitude: -117.1611 });
   });
 
+  it('scopes the query to the US — a bare ZIP is otherwise globally ambiguous', async () => {
+    // Confirmed in manual testing: "92121" (San Diego, CA) resolved to a
+    // matching postal code in Klaipėda, Lithuania without this, silently
+    // zeroing out every real result rather than erroring.
+    const fetchImpl = fakeFetch([{ lat: '32.9028478', lon: '-117.1906637' }]);
+
+    await geocodeLocation('92121', fetchImpl);
+
+    const [url] = fetchImpl.mock.calls[0] as [string];
+    expect(url).toContain('countrycodes=us');
+  });
+
   it('sends a descriptive User-Agent header, per Nominatim usage policy', async () => {
     const fetchImpl = fakeFetch([{ lat: '1', lon: '2' }]);
 
