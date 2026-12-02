@@ -56,4 +56,23 @@ describe('SearchForm', () => {
 
     expect(onSearch).toHaveBeenCalledWith(expect.objectContaining({ excludeDefense: true }));
   });
+
+  it('pre-fills every field from initialQuery (e.g. a cached prior-visit search)', () => {
+    render(
+      <SearchForm
+        onSearch={vi.fn()}
+        initialQuery={{
+          location: 'Austin, TX',
+          rangeMiles: 50,
+          titleFilter: 'Data Engineer',
+          excludeDefense: true,
+        }}
+      />,
+    );
+
+    expect(screen.getByLabelText(/location/i)).toHaveValue('Austin, TX');
+    expect(screen.getByLabelText(/range/i)).toHaveValue(50);
+    expect(screen.getByLabelText(/job title filter/i)).toHaveValue('Data Engineer');
+    expect(screen.getByLabelText(/exclude defense/i)).toBeChecked();
+  });
 });
