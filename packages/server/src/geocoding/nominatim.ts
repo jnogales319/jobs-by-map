@@ -58,6 +58,13 @@ export async function geocodeLocation(
   url.searchParams.set('q', location);
   url.searchParams.set('format', 'json');
   url.searchParams.set('limit', '1');
+  // US-only scope (docs/SPEC.md §2) — without this, a bare numeric string
+  // like a ZIP code is ambiguous globally. Confirmed in manual testing:
+  // "92121" (San Diego, CA) resolved to a matching postal code in Klaipėda,
+  // Lithuania instead, ~6,000 miles off, which silently zeroed out every
+  // real result rather than erroring (every company failed the distance
+  // check against the wrong origin).
+  url.searchParams.set('countrycodes', 'us');
 
   const response = await fetchImpl(url.toString(), {
     headers: { 'User-Agent': USER_AGENT },
