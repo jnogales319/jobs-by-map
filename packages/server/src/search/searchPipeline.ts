@@ -68,12 +68,29 @@ const RESULTS_PER_PAGE = 50;
 interface CachedProviderResult {
   /** The radius this cache entry was actually fetched at. */
   ceilingRadiusMiles: number;
+  /**
+   * The Adzuna `where` text that actually produced this entry — not
+   * necessarily `query.location` (a fallback retry may have discovered a
+   * different, working `where` for this generation). "Load more" reuses
+   * this for its next-page fetch instead of re-deriving `query.location`,
+   * so it doesn't silently re-hit the same broken raw text a fallback
+   * retry already worked around.
+   */
+  where: string;
   /** Jobs accumulated across every Adzuna page fetched so far for this key. */
   jobs: NormalizedAdzunaJob[];
   /** How many Adzuna pages have actually been fetched for this key. */
   pagesFetched: number;
   /** Adzuna's own reported total match count, as of the most recent fetch. */
   totalCount: number;
+  /**
+   * True once a fallback `where` retry (see `refetchWithFallbackWhere`
+   * below) has been attempted for this entry's generation — successfully or
+   * not. Prevents re-retrying a genuine dead-end location on every repeated
+   * identical search within the cache TTL, once the fallback has already
+   * been tried once.
+   */
+  fallbackAttempted: boolean;
 }
 
 function hasMorePages(entry: CachedProviderResult): boolean {
@@ -106,22 +123,24 @@ function providerCacheKey(query: SearchQuery, whatOrTerms: readonly string[]): s
 
 /**
  * Fetches exactly one Adzuna page (`page`) and merges it into whatever was
- * already accumulated for this key, overwriting the cache entry. Used both
- * for the initial page-1 fetch (with `previousJobs: []`) and for "load more"
- * (with `previousJobs` set to whatever's cached so far).
+ * already accumulated for this key, overwriting the cache entry. Used for
+ * the initial page-1 fetch (with `previousJobs: []`), for "load more" (with
+ * `previousJobs` set to whatever's cached so far), and for the fallback-where
+ * retry (`refetchWithFallbackWhere` below).
  */
 async function fetchPage(
   key: string,
   page: number,
   ceilingRadiusMiles: number,
   previousJobs: readonly NormalizedAdzunaJob[],
-  query: SearchQuery,
+  where: string,
   whatOrTerms: readonly string[],
   credentials: AdzunaCredentials,
+  fallbackAttempted = false,
 ): Promise<CachedProviderResult> {
   const fetchPromise = searchAdzuna(
     {
-      where: query.location,
+      where,
       distanceMiles: ceilingRadiusMiles,
       resultsPerPage: RESULTS_PER_PAGE,
       page,
@@ -131,9 +150,11 @@ async function fetchPage(
   ).then((result) => {
     const entry: CachedProviderResult = {
       ceilingRadiusMiles,
+      where,
       jobs: [...previousJobs, ...result.jobs],
       pagesFetched: page,
       totalCount: result.totalCount,
+      fallbackAttempted,
     };
     // Don't let a slower/earlier fetch clobber an already-cached, further-
     // along entry (possible if two requests race): only overwrite if this
@@ -162,6 +183,20 @@ async function fetchPage(
   }
 }
 
+/** Shared by getProviderResult and refetchWithFallbackWhere — both key/size the same cache entry. */
+function cacheParamsFor(query: SearchQuery): {
+  whatOrTerms: string[];
+  key: string;
+  ceilingRadiusMiles: number;
+} {
+  const whatOrTerms = buildAdzunaWhatOrTerms(query.titleFilter);
+  return {
+    whatOrTerms,
+    key: providerCacheKey(query, whatOrTerms),
+    ceilingRadiusMiles: Math.max(DEFAULT_CEILING_RADIUS_MILES, query.rangeMiles),
+  };
+}
+
 /**
  * Ensures the cache entry for this query's key covers at least
  * `pagesRequested` Adzuna pages at a sufficient ceiling radius, fetching
@@ -185,9 +220,7 @@ async function getProviderResult(
   credentials: AdzunaCredentials,
   pagesRequested: number,
 ): Promise<CachedProviderResult> {
-  const whatOrTerms = buildAdzunaWhatOrTerms(query.titleFilter);
-  const key = providerCacheKey(query, whatOrTerms);
-  const ceilingRadiusMiles = Math.max(DEFAULT_CEILING_RADIUS_MILES, query.rangeMiles);
+  const { whatOrTerms, key, ceilingRadiusMiles } = cacheParamsFor(query);
   const cached = providerCache.get(key);
 
   const satisfies = (entry: CachedProviderResult): boolean =>
@@ -213,19 +246,74 @@ async function getProviderResult(
     // Ceiling needs (re)establishing — a wider search radius is a genuinely
     // different Adzuna result set; old accumulated pages can't just be
     // appended to, so start fresh at page 1.
-    return await fetchPage(key, 1, ceilingRadiusMiles, [], query, whatOrTerms, credentials);
+    return await fetchPage(
+      key,
+      1,
+      ceilingRadiusMiles,
+      [],
+      query.location,
+      whatOrTerms,
+      credentials,
+    );
   }
 
   // Ceiling is already sufficient; fetch exactly one page past what's cached.
+  // Reuses cached.where (not query.location) — if a fallback retry is what
+  // actually produced this generation, "load more" must keep using that
+  // same working where, not silently revert to the raw text that failed.
   const nextPage = cached.pagesFetched + 1;
   return await fetchPage(
     key,
     nextPage,
     ceilingRadiusMiles,
     cached.jobs,
-    query,
+    cached.where,
     whatOrTerms,
     credentials,
+    cached.fallbackAttempted,
+  );
+}
+
+/**
+ * Adzuna's own `where` resolver is coarser than Nominatim's (confirmed
+ * empirically — see nominatim.ts's `GeocodeResult` doc comment): a real
+ * neighborhood/submarket Nominatim geocodes correctly can still come back
+ * from Adzuna as `count: 0`. Called from runSearch only when the primary
+ * attempt (at the raw query text) reports zero total results — re-fetches
+ * page 1 using the broader Nominatim-derived fallback instead, overwriting
+ * the zero-result cache entry so a repeated identical search (or "load
+ * more") doesn't pay this twice.
+ */
+async function refetchWithFallbackWhere(
+  query: SearchQuery,
+  credentials: AdzunaCredentials,
+  fallbackWhere: string,
+): Promise<CachedProviderResult> {
+  const { whatOrTerms, key, ceilingRadiusMiles } = cacheParamsFor(query);
+
+  // A concurrent sibling call (a double-click, or two tabs hitting the same
+  // zero-result location at once) may already be retrying this exact key —
+  // share its in-flight fetch rather than firing a second live Adzuna call,
+  // same invariant getProviderResult already upholds for the primary fetch.
+  const pending = pendingRequests.get(key);
+  if (pending) {
+    const entry = await pending;
+    if (entry.where === fallbackWhere && entry.ceilingRadiusMiles === ceilingRadiusMiles) {
+      return entry;
+    }
+    // Not what this call needed (e.g. an unrelated concurrent fetch for a
+    // different ceiling/where happened to share the key) — fetch it ourselves.
+  }
+
+  return await fetchPage(
+    key,
+    1,
+    ceilingRadiusMiles,
+    [],
+    fallbackWhere,
+    whatOrTerms,
+    credentials,
+    true,
   );
 }
 
@@ -242,25 +330,40 @@ export async function runSearch(
     getProviderResult(query, credentials, page),
   ]);
 
+  // Adzuna's own `where` resolution can fail on a location Nominatim
+  // geocoded just fine (see refetchWithFallbackWhere above) — retried
+  // exactly once, only on the initial (page 1) search, and only when
+  // Nominatim actually offers a fallback distinct from what was just tried.
+  // "load more" never hits this: reaching it already implies page 1
+  // succeeded with real jobs, so providerEntry.totalCount is never 0 there.
+  const finalEntry =
+    page === 1 &&
+    !providerEntry.fallbackAttempted &&
+    providerEntry.totalCount === 0 &&
+    origin.adzunaFallbackWhere &&
+    normalizeKey(origin.adzunaFallbackWhere) !== normalizeKey(query.location)
+      ? await refetchWithFallbackWhere(query, credentials, origin.adzunaFallbackWhere)
+      : providerEntry;
+
   // Optional, best-effort defense/DoD/military exclusion (docs/SPEC.md §7)
   // — applied to the candidate job list itself, before office-grouping, so
   // a defense-only job never counts as office-evidence either, and a
   // company with both defense and non-defense local postings still
   // qualifies on its non-defense one(s).
   const jobs = query.excludeDefense
-    ? providerEntry.jobs.filter((job) => !isDefenseRelated(job))
-    : providerEntry.jobs;
+    ? finalEntry.jobs.filter((job) => !isDefenseRelated(job))
+    : finalEntry.jobs;
 
   // Enforce the *requested* range ourselves — the provider result may have
   // been fetched at a wider ceiling (cached from an earlier, larger-range
   // search, or just the default ceiling itself).
   const companies = groupIntoCompanies(jobs, {
-    origin,
+    origin: origin.coordinates,
     rangeMiles: query.rangeMiles,
     titleFilter: query.titleFilter,
   });
 
-  return { query, companies, hasMore: hasMorePages(providerEntry) };
+  return { query, companies, hasMore: hasMorePages(finalEntry) };
 }
 
 /** Exposed for tests only — resets the module-level provider-response cache between cases. */
