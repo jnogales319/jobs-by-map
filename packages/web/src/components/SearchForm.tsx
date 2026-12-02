@@ -1,7 +1,33 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState, type CSSProperties, type FormEvent } from 'react';
 import type { SearchQuery } from '@jobs-by-map/shared';
 
 const DEFAULT_RANGE_MILES = 25; // docs/SPEC.md §4
+
+// Two-column grid (chosen from a set of layout mockups over labels/inputs
+// running directly into each other, flagged in manual testing). Location
+// spans both columns as the one primary field; Range and Job title filter
+// share a row below it. The narrow first column is sized for Range
+// specifically — three digits (max 500, validated server-side too) is as
+// wide as that field will ever need to be, so it shouldn't share Job title
+// filter's much wider column.
+const formGridStyle: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: '7rem 1fr',
+  gap: '0.8rem 1rem',
+  maxWidth: '28rem',
+};
+
+const fieldStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '0.3rem',
+};
+
+const spanBothColumns: CSSProperties = { gridColumn: '1 / -1' };
+
+// Fills its grid cell rather than relying on each input type's own
+// (inconsistent) natural width.
+const inputStyle: CSSProperties = { width: '100%' };
 
 interface SearchFormProps {
   onSearch: (query: SearchQuery) => void;
@@ -26,8 +52,8 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
   }
 
   return (
-    <form onSubmit={handleSubmit} aria-label="Job search">
-      <div>
+    <form onSubmit={handleSubmit} aria-label="Job search" style={formGridStyle}>
+      <div style={{ ...fieldStyle, ...spanBothColumns }}>
         <label htmlFor={locationId}>Location (address, city, or ZIP)</label>
         <input
           id={locationId}
@@ -36,10 +62,11 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
           value={location}
           onChange={(e) => setLocation(e.target.value)}
           placeholder="San Diego, CA"
+          style={inputStyle}
         />
       </div>
 
-      <div>
+      <div style={fieldStyle}>
         <label htmlFor={rangeId}>Range (miles)</label>
         <input
           id={rangeId}
@@ -48,10 +75,11 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
           max={500}
           value={rangeMiles}
           onChange={(e) => setRangeMiles(Number(e.target.value))}
+          style={inputStyle}
         />
       </div>
 
-      <div>
+      <div style={fieldStyle}>
         <label htmlFor={titleId}>Job title filter</label>
         <input
           id={titleId}
@@ -60,18 +88,21 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
           value={titleFilter}
           onChange={(e) => setTitleFilter(e.target.value)}
           placeholder="Software Developer"
+          style={inputStyle}
         />
       </div>
 
-      <div>
-        <input
-          id={excludeDefenseId}
-          type="checkbox"
-          checked={excludeDefense}
-          onChange={(e) => setExcludeDefense(e.target.checked)}
-          aria-describedby={`${excludeDefenseId}-hint`}
-        />
-        <label htmlFor={excludeDefenseId}>Exclude defense / military jobs</label>
+      <div style={{ ...fieldStyle, ...spanBothColumns, gap: '0.4rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <input
+            id={excludeDefenseId}
+            type="checkbox"
+            checked={excludeDefense}
+            onChange={(e) => setExcludeDefense(e.target.checked)}
+            aria-describedby={`${excludeDefenseId}-hint`}
+          />
+          <label htmlFor={excludeDefenseId}>Exclude defense / military jobs</label>
+        </div>
         {/* Best-effort, not a guarantee (docs/SPEC.md §7) — a small,
             incomplete company-name list plus a text keyword heuristic, so
             it can miss some defense-adjacent jobs and occasionally flag an
@@ -82,7 +113,8 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
         <p
           id={`${excludeDefenseId}-hint`}
           style={{
-            margin: '0.25rem 0 0 1.6rem',
+            margin: 0,
+            marginLeft: '1.6rem',
             fontSize: '0.85em',
             color: 'var(--muted-text-color)',
           }}
@@ -93,11 +125,12 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
       </div>
 
       {/* Text changes too, not just a visual spinner — an accessible
-          equivalent for screen-reader/non-visual users (docs/SPEC.md §8).
-          marginTop separates it from the form fields above — without it,
-          the exclude-defense hint sat closer to this button than to the
-          checkbox it actually describes (flagged in manual testing). */}
-      <button type="submit" disabled={isLoading} style={{ marginTop: '1rem' }}>
+          equivalent for screen-reader/non-visual users (docs/SPEC.md §8). */}
+      <button
+        type="submit"
+        disabled={isLoading}
+        style={{ ...spanBothColumns, width: 'max-content' }}
+      >
         {isLoading ? 'Searching…' : 'Search'}
       </button>
     </form>
