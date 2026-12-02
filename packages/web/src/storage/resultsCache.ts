@@ -16,6 +16,28 @@ export interface CachedSearch {
 }
 
 /**
+ * A minimal structural check, not a full schema validator — just enough to
+ * guarantee the shape `App.tsx` actually destructures (`companies` as an
+ * array in particular) so a syntactically-valid but wrongly-shaped stored
+ * value (e.g. a stray `42`, or an object missing `companies`) can't reach
+ * `centerFromCompanies` and throw on `.flatMap` of `undefined` at mount.
+ */
+function isCachedSearch(value: unknown): value is CachedSearch {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Partial<CachedSearch>;
+  return (
+    Array.isArray(candidate.companies) &&
+    typeof candidate.page === 'number' &&
+    typeof candidate.hasMore === 'boolean' &&
+    typeof candidate.fetchedAt === 'string' &&
+    typeof candidate.query === 'object' &&
+    candidate.query !== null
+  );
+}
+
+/**
  * This is a cache, not a source of truth: any read failure (storage
  * disabled/unavailable, corrupt JSON, a payload from a future/incompatible
  * version) just means "treat as if nothing were cached," never a thrown
@@ -27,7 +49,8 @@ export function readCachedSearch(): CachedSearch | null {
     if (raw === null) {
       return null;
     }
-    return JSON.parse(raw) as CachedSearch;
+    const parsed: unknown = JSON.parse(raw);
+    return isCachedSearch(parsed) ? parsed : null;
   } catch {
     return null;
   }

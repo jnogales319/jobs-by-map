@@ -50,6 +50,22 @@ describe('resultsCache', () => {
     expect(readCachedSearch()).toBeNull();
   });
 
+  it('returns null for syntactically valid JSON that is not a CachedSearch shape', () => {
+    // A bare number parses fine but has no .companies at all — this is what
+    // used to reach App.tsx's centerFromCompanies() and throw on
+    // `undefined.flatMap` at mount, instead of being treated as "no cache."
+    localStorage.setItem('jobs-by-map:last-search:v1', '42');
+    expect(readCachedSearch()).toBeNull();
+  });
+
+  it('returns null when companies is missing or not an array', () => {
+    localStorage.setItem(
+      'jobs-by-map:last-search:v1',
+      JSON.stringify({ ...SAMPLE, companies: undefined }),
+    );
+    expect(readCachedSearch()).toBeNull();
+  });
+
   it('does not throw when localStorage.getItem throws', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('storage disabled');
