@@ -22,6 +22,17 @@
   box-sizing: border-box;
 }
 
+/* Un-reset default UA margins on headings/paragraphs were compounding with
+   the deliberate spacing set inline in App.tsx/SearchForm.tsx (button
+   marginTop, container marginTop, etc.), producing more whitespace than
+   actually intended anywhere two of these sat next to each other (flagged
+   in manual testing). Reset to zero so inline spacing is the only source
+   of truth, not an addition on top of an invisible default. */
+h1,
+p {
+  margin: 0;
+}
+
 body {
   margin: 0;
   font-family:
