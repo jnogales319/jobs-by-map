@@ -93,8 +93,11 @@ export function SearchForm({ onSearch, isLoading = false }: SearchFormProps) {
       </div>
 
       {/* Text changes too, not just a visual spinner — an accessible
-          equivalent for screen-reader/non-visual users (docs/SPEC.md §8). */}
-      <button type="submit" disabled={isLoading}>
+          equivalent for screen-reader/non-visual users (docs/SPEC.md §8).
+          marginTop separates it from the form fields above — without it,
+          the exclude-defense hint sat closer to this button than to the
+          checkbox it actually describes (flagged in manual testing). */}
+      <button type="submit" disabled={isLoading} style={{ marginTop: '1rem' }}>
         {isLoading ? 'Searching…' : 'Search'}
       </button>
     </form>
