@@ -559,3 +559,156 @@ describe('runSearch — pagination / "load more" (docs/SPEC.md §7)', () => {
     expect(result.companies.map((c) => c.name)).toEqual(['Leidos']);
   });
 });
+
+describe('runSearch — Adzuna where-resolution fallback (docs/SPEC.md §7)', () => {
+  beforeEach(() => {
+    clearGeocodeCacheForTests();
+    clearAdzunaCacheForTests();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Unlike stubNetwork above (which answers Adzuna purely by page number),
+   * this responds by the `where` param actually sent — needed to simulate
+   * Adzuna resolving the raw query text to nothing while a broader
+   * Nominatim-derived fallback (e.g. a ZIP) resolves to real jobs.
+   */
+  function stubWhereDependentNetwork(options: {
+    nominatimAddress?: Record<string, string>;
+    adzunaResultsByWhere: Record<string, ReturnType<typeof adzunaJob>[]>;
+  }) {
+    const adzunaCalls: URL[] = [];
+
+    global.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(input.toString());
+
+      if (url.hostname.includes('nominatim.openstreetmap.org')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => [
+            {
+              lat: '32.9001382',
+              lon: '-117.1894572',
+              ...(options.nominatimAddress && { address: options.nominatimAddress }),
+            },
+          ],
+        } as Response;
+      }
+
+      if (url.hostname.includes('api.adzuna.com')) {
+        adzunaCalls.push(url);
+        const where = url.searchParams.get('where') ?? '';
+        const results = options.adzunaResultsByWhere[where] ?? [];
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ count: results.length, results }),
+        } as Response;
+      }
+
+      throw new Error(`Unexpected fetch call in test: ${url.toString()}`);
+    }) as typeof fetch;
+
+    return { adzunaCalls };
+  }
+
+  it("retries with Nominatim's derived postcode when the raw query text returns zero Adzuna results", async () => {
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: {
+        suburb: 'Sorrento Mesa',
+        city: 'San Diego',
+        state: 'California',
+        postcode: '92121',
+      },
+      adzunaResultsByWhere: { '92121': [adzunaJob()] },
+    });
+
+    const result = await runSearch(
+      { location: 'Sorrento Mesa, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(2);
+    expect(adzunaCalls[0]!.searchParams.get('where')).toBe('Sorrento Mesa, CA');
+    expect(adzunaCalls[1]!.searchParams.get('where')).toBe('92121');
+    expect(result.companies).toHaveLength(1);
+    expect(result.companies[0]!.name).toBe('Leidos');
+    expect(result.hasMore).toBe(false);
+  });
+
+  it('does not retry when Nominatim offers no fallback — a genuinely empty area still reports zero results', async () => {
+    const { adzunaCalls } = stubWhereDependentNetwork({ adzunaResultsByWhere: {} });
+
+    const result = await runSearch(
+      { location: 'Nowhere, CA', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(1);
+    expect(result.companies).toHaveLength(0);
+  });
+
+  it('does not retry when the derived fallback is the same text already tried', async () => {
+    // The user typed the ZIP directly — Nominatim's own postcode-derived
+    // fallback would just be that same ZIP again, so retrying would be a
+    // wasted, identical Adzuna call.
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: { postcode: '92121' },
+      adzunaResultsByWhere: {},
+    });
+
+    await runSearch(
+      { location: '92121', rangeMiles: 25, titleFilter: 'Software Developer' },
+      FAKE_CREDENTIALS,
+    );
+
+    expect(adzunaCalls).toHaveLength(1);
+  });
+
+  it('caches the fallback-fetched result, so a repeated identical search does not retry again', async () => {
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: { postcode: '92121' },
+      adzunaResultsByWhere: { '92121': [adzunaJob()] },
+    });
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2);
+
+    await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2); // reuses the now-nonzero cached entry — no retry needed
+  });
+
+  it('does not retry forever when the fallback location is itself a genuine dead end', async () => {
+    // The fallback also comes back empty — a real "nothing here," not a
+    // resolution failure. A second identical search within the TTL should
+    // not pay for another fallback attempt once one has already been made.
+    const { adzunaCalls } = stubWhereDependentNetwork({
+      nominatimAddress: { postcode: '92121' },
+      adzunaResultsByWhere: {},
+    });
+
+    const query = {
+      location: 'Sorrento Mesa, CA',
+      rangeMiles: 25,
+      titleFilter: 'Software Developer',
+    };
+    const first = await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2); // primary + one fallback attempt
+    expect(first.companies).toHaveLength(0);
+
+    const second = await runSearch(query, FAKE_CREDENTIALS);
+    expect(adzunaCalls).toHaveLength(2); // no further retries
+    expect(second.companies).toHaveLength(0);
+  });
+});

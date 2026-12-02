@@ -25,11 +25,54 @@ const USER_AGENT = 'jobs-by-map (personal project)';
 // just lives for the process's lifetime. This is intentional, not an
 // oversight (an earlier version of this cache had a 24h TTL; that was wrong
 // per the spec and has been removed).
-const geocodeCache = new Map<string, Coordinates>();
+const geocodeCache = new Map<string, GeocodeResult>();
+
+interface NominatimAddress {
+  postcode?: string;
+  city?: string;
+  town?: string;
+  village?: string;
+  state?: string;
+}
 
 interface NominatimResult {
   lat: string;
   lon: string;
+  address?: NominatimAddress;
+}
+
+export interface GeocodeResult {
+  coordinates: Coordinates;
+  /**
+   * A broader, Adzuna-recognizable fallback for this query location, derived
+   * from Nominatim's structured address: a postal code if Nominatim returned
+   * one, else city/town/village + state. `null` when Nominatim gave no
+   * usable address component at all (rare).
+   *
+   * Why this exists: confirmed empirically against live keys that Adzuna's
+   * own `where` resolver is far coarser than Nominatim's — a real
+   * neighborhood/submarket ("Sorrento Mesa, CA") that Nominatim geocodes
+   * correctly comes back from Adzuna as `count: 0`, while that same place's
+   * ZIP code or city name returns tens of thousands of real results.
+   * search/searchPipeline.ts falls back to this value, once, only when
+   * Adzuna's primary attempt (at the raw query text) reports zero total
+   * results.
+   */
+  adzunaFallbackWhere: string | null;
+}
+
+function deriveAdzunaFallbackWhere(address: NominatimAddress | undefined): string | null {
+  if (!address) {
+    return null;
+  }
+  if (address.postcode) {
+    return address.postcode;
+  }
+  const locality = address.city ?? address.town ?? address.village;
+  if (locality && address.state) {
+    return `${locality}, ${address.state}`;
+  }
+  return locality ?? null;
 }
 
 export class GeocodeError extends Error {
@@ -40,14 +83,16 @@ export class GeocodeError extends Error {
 }
 
 /**
- * Geocodes a free-text location string to coordinates. `fetchImpl` is
- * injectable so the caching behavior is unit-testable with a fake fetch
- * without hitting the network (docs/SPEC.md §8 — no live network in tests).
+ * Geocodes a free-text location string to coordinates (plus an Adzuna
+ * fallback `where` derived from the same lookup — see `GeocodeResult`).
+ * `fetchImpl` is injectable so the caching behavior is unit-testable with a
+ * fake fetch without hitting the network (docs/SPEC.md §8 — no live network
+ * in tests).
  */
 export async function geocodeLocation(
   location: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<Coordinates> {
+): Promise<GeocodeResult> {
   const key = normalizeKey(location);
   const cached = geocodeCache.get(key);
   if (cached) {
@@ -65,6 +110,9 @@ export async function geocodeLocation(
   // real result rather than erroring (every company failed the distance
   // check against the wrong origin).
   url.searchParams.set('countrycodes', 'us');
+  // Structured address components (postcode/city/state) — used only to
+  // derive `adzunaFallbackWhere` above, not needed for the coordinates.
+  url.searchParams.set('addressdetails', '1');
 
   const response = await fetchImpl(url.toString(), {
     headers: { 'User-Agent': USER_AGENT },
@@ -81,9 +129,12 @@ export async function geocodeLocation(
     throw new GeocodeError(`Could not find a location matching "${location}"`);
   }
 
-  const coordinates: Coordinates = { latitude: Number(first.lat), longitude: Number(first.lon) };
-  geocodeCache.set(key, coordinates);
-  return coordinates;
+  const result: GeocodeResult = {
+    coordinates: { latitude: Number(first.lat), longitude: Number(first.lon) },
+    adzunaFallbackWhere: deriveAdzunaFallbackWhere(first.address),
+  };
+  geocodeCache.set(key, result);
+  return result;
 }
 
 /** Exposed for tests only — resets the module-level cache between cases. */
