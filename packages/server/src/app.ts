@@ -77,8 +77,16 @@ async function handleSearch(req: Request, res: Response, credentials: AdzunaCred
     rangeMiles = parsed;
   }
 
+  // Optional, defaults to false — anything other than the literal string
+  // "true" (including absent/garbage) is treated as not set, per
+  // SearchQuery.excludeDefense's default-off intent (docs/SPEC.md §7).
+  const excludeDefense = req.query.excludeDefense === 'true';
+
   try {
-    const result = await runSearch({ location, rangeMiles, titleFilter }, credentials);
+    const result = await runSearch(
+      { location, rangeMiles, titleFilter, excludeDefense },
+      credentials,
+    );
     res.json(result);
   } catch (error) {
     if (error instanceof GeocodeError) {

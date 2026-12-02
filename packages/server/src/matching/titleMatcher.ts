@@ -19,6 +19,15 @@ interface TitleCluster {
   id: string;
   /** Normalized (lowercase, space-separated, no punctuation) synonym phrases. */
   aliases: string[];
+  /**
+   * Single, curated whole-word keywords for Adzuna's `what_or` param
+   * (docs/SPEC.md §7) — a coarse, recall-preserving pre-filter on what gets
+   * fetched at all, distinct from `aliases` above (which are exact phrases
+   * used for the precise final match). Individual words, not phrases:
+   * `what_or`'s OR semantics are per-word, so a multi-word alias would just
+   * be split into its own words anyway.
+   */
+  searchKeywords: string[];
 }
 
 // Multi-word noise phrases, stripped before tokenizing (word-boundary aware).
@@ -69,6 +78,7 @@ const CLUSTERS: TitleCluster[] = [
       'application developer',
       'applications engineer',
     ],
+    searchKeywords: ['software', 'developer', 'engineer', 'swe', 'programmer'],
   },
 ];
 
@@ -177,4 +187,40 @@ export function matchesTitleFilter(jobTitle: string, titleFilter: string): boole
   // has one yet) — fall back to direct substring containment so the matcher
   // still behaves reasonably rather than matching nothing.
   return containsPhrase(normalizedJob, normalizedFilter);
+}
+
+/**
+ * Derives the keyword set for Adzuna's `what_or` param (docs/SPEC.md §7)
+ * from a titleFilter: a coarse, OR-matched pre-filter on what gets fetched
+ * at all, meant to bias the one page we can afford (RESULTS_PER_PAGE) toward
+ * relevance — NOT a replacement for matchesTitleFilter above, which remains
+ * the precise, authoritative gate applied to whatever comes back. Same
+ * two-layer principle already used for location/distance (provider =
+ * coarse, our code = authoritative).
+ *
+ * - A filter mapping to a curated cluster uses that cluster's curated
+ *   searchKeywords (covers synonyms the filter text itself didn't use, e.g.
+ *   "Software Developer" still pulls in "SWE"-titled postings).
+ * - A filter outside any curated cluster (or a generic single word, e.g.
+ *   "Engineer" — see the cluster-fallthrough comment above) falls back to
+ *   the filter's own normalized words — still narrower than no filter at
+ *   all, and never excludes anything matchesTitleFilter would otherwise
+ *   accept, since it's deliberately broader (OR, not AND/phrase) than the
+ *   precise match.
+ * - An empty/noise-only filter (see the empty-filter branch above) returns
+ *   no keywords — matchesTitleFilter will reject every job for it anyway,
+ *   so there's nothing useful to narrow by.
+ */
+export function buildAdzunaWhatOrTerms(titleFilter: string): string[] {
+  const normalizedFilter = normalize(titleFilter);
+  if (normalizedFilter === '') {
+    return [];
+  }
+
+  const cluster = findCluster(normalizedFilter);
+  if (cluster) {
+    return cluster.searchKeywords;
+  }
+
+  return normalizedFilter.split(' ').filter(Boolean);
 }

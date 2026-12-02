@@ -12,11 +12,17 @@ describe('SearchForm', () => {
     expect(screen.getByLabelText(/location/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/range/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/job title filter/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/exclude defense/i)).toBeInTheDocument();
   });
 
   it('defaults range to 25 miles, per docs/SPEC.md §4', () => {
     render(<SearchForm onSearch={vi.fn()} />);
     expect(screen.getByLabelText(/range/i)).toHaveValue(25);
+  });
+
+  it('defaults the exclude-defense checkbox to unchecked (off by default)', () => {
+    render(<SearchForm onSearch={vi.fn()} />);
+    expect(screen.getByLabelText(/exclude defense/i)).not.toBeChecked();
   });
 
   it('calls onSearch with the entered values on submit', async () => {
@@ -34,6 +40,20 @@ describe('SearchForm', () => {
       location: 'San Diego, CA',
       rangeMiles: 10,
       titleFilter: 'Software Developer',
+      excludeDefense: false,
     });
+  });
+
+  it('includes excludeDefense: true when the checkbox is checked', async () => {
+    const onSearch = vi.fn();
+    const user = userEvent.setup();
+    render(<SearchForm onSearch={onSearch} />);
+
+    await user.type(screen.getByLabelText(/location/i), 'San Diego, CA');
+    await user.type(screen.getByLabelText(/job title filter/i), 'Software Developer');
+    await user.click(screen.getByLabelText(/exclude defense/i));
+    await user.click(screen.getByRole('button', { name: /search/i }));
+
+    expect(onSearch).toHaveBeenCalledWith(expect.objectContaining({ excludeDefense: true }));
   });
 });

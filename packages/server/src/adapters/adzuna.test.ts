@@ -48,6 +48,20 @@ describe('buildAdzunaSearchUrl', () => {
 
     expect(url).not.toContain('what=');
   });
+
+  it('includes `what_or` only when provided — the coarse, OR-matched recall pre-filter (docs/SPEC.md §7)', () => {
+    const withWhatOr = buildAdzunaSearchUrl(
+      { where: 'San Diego', whatOr: 'software developer engineer swe' },
+      { appId: 'id', appKey: 'key' },
+    );
+    const withoutWhatOr = buildAdzunaSearchUrl(
+      { where: 'San Diego' },
+      { appId: 'id', appKey: 'key' },
+    );
+
+    expect(withWhatOr).toContain('what_or=software+developer+engineer+swe');
+    expect(withoutWhatOr).not.toContain('what_or=');
+  });
 });
 
 describe('normalizeAdzunaResponse', () => {
