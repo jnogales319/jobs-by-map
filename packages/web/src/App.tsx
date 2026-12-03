@@ -184,15 +184,49 @@ function App() {
 
   return (
     <main>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <h1>Jobs by Map</h1>
         <button
           type="button"
           onClick={() => setIsFormCollapsed((collapsed) => !collapsed)}
           aria-expanded={!isFormCollapsed}
           aria-controls={formPanelId}
+          aria-label={isFormCollapsed ? 'Show search form' : 'Hide search form'}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: '2rem',
+            height: '2rem',
+            padding: 0,
+            background: 'none',
+            cursor: 'pointer',
+          }}
         >
-          {isFormCollapsed ? 'Show search form' : 'Hide search form'}
+          {/* A chevron, not text — the direction itself communicates
+              expanded (pointing down, toward the form below) vs. collapsed
+              (pointing right, as if tucked away); aria-label above carries
+              the same meaning for screen readers, since an icon alone
+              wouldn't. */}
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 16 16"
+            fill="none"
+            aria-hidden="true"
+            style={{
+              transform: isFormCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
+              transition: 'transform 0.15s ease',
+            }}
+          >
+            <path
+              d="M4 6l4 4 4-4"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
       </div>
       <div id={formPanelId} hidden={isFormCollapsed}>
