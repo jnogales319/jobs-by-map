@@ -1,4 +1,19 @@
+import type { ReactNode } from 'react';
 import type { Company } from '@jobs-by-map/shared';
+
+/**
+ * Every link into a job posting or company page navigates away from the
+ * live search results — kept in sync in one place rather than duplicated
+ * per link (both the company and the per-job links use this).
+ */
+function NewTabLink({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noopener noreferrer">
+      {children}
+      <span className="visually-hidden"> (opens in a new tab)</span>
+    </a>
+  );
+}
 
 interface ResultsListProps {
   companies: Company[];
@@ -52,7 +67,9 @@ export function ResultsList({
                 {/* h2, not h3 — nothing sits between this and the page's h1
                     (caught by the e2e a11y scan's heading-order check). */}
                 <h2>
-                  <a href={company.careersPageUrl}>{company.name}</a>
+                  {/* This is actually the first matched job's own apply URL,
+                      not a real careers page (Adzuna has no such field). */}
+                  <NewTabLink href={company.careersPageUrl}>{company.name}</NewTabLink>
                 </h2>
                 {/* Distance is approximate — provider geocoding is area-centroid
                     precision, not per-listing (docs/SPEC.md §3.1a). */}
@@ -61,7 +78,8 @@ export function ResultsList({
                 <ul aria-label={`Matching jobs at ${company.name}`}>
                   {company.matchedJobs.map((job) => (
                     <li key={job.title}>
-                      <a href={job.applyUrl}>{job.title}</a> <span>({job.workArrangement})</span>
+                      <NewTabLink href={job.applyUrl}>{job.title}</NewTabLink>{' '}
+                      <span>({job.workArrangement})</span>
                     </li>
                   ))}
                 </ul>

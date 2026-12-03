@@ -96,6 +96,39 @@ const NEGATIVE_PHRASES = [
   'technical recruiter',
 ];
 
+// The bare "programmer" alias above is deliberately broad (a plain
+// "Programmer" posting should still count as a software role), but that
+// collides with manufacturing/machining titles using the same word for an
+// unrelated discipline — observed in real results: "CNC Programmer", "CMM
+// Programmer", and "Senior CNC Machinist / Programmer" (note: not even an
+// adjacent phrase, so a NEGATIVE_PHRASES entry alone can't catch it).
+//
+// This is a second, differently-shaped exclusion mechanism from
+// NEGATIVE_PHRASES on purpose, not an oversight: NEGATIVE_PHRASES catches an
+// exact adjacent phrase ("sales engineer"); this catches a qualifier word
+// that can appear *anywhere* in the title, not just next to "programmer".
+// Pick whichever shape actually matches the next false positive you find —
+// an adjacent multi-word phrase goes in NEGATIVE_PHRASES; a single
+// qualifier word that can be separated from "programmer" by other words
+// (like "machinist" above) goes in PROGRAMMER_DISAMBIGUATION_WORDS instead.
+const PROGRAMMER_DISAMBIGUATION_WORDS = new Set(['cnc', 'cmm', 'plc', 'machinist']);
+
+/**
+ * Returns the specific manufacturing qualifier word (e.g. "cnc") that makes
+ * `normalizedTitle` a disambiguated non-software "programmer" title, or
+ * `null` if it isn't one. Keyed by the *specific* qualifier (not just a
+ * boolean) so the symmetry check below can require a filter to target the
+ * *same* discipline — "CMM Programmer" must not exempt a "CNC Programmer"
+ * job just because both happen to be non-software programmer titles.
+ */
+function nonSoftwareProgrammerQualifier(normalizedTitle: string): string | null {
+  const tokens = normalizedTitle.split(' ');
+  if (!tokens.includes('programmer')) {
+    return null;
+  }
+  return tokens.find((token) => PROGRAMMER_DISAMBIGUATION_WORDS.has(token)) ?? null;
+}
+
 function normalize(title: string): string {
   let normalized = title.toLowerCase();
   // Collapse all punctuation/hyphens/parens to spaces so "full-stack" and
@@ -163,6 +196,19 @@ export function matchesTitleFilter(jobTitle: string, titleFilter: string): boole
   }
 
   if (matchesNegativeList(normalizedJob, normalizedFilter)) {
+    return false;
+  }
+
+  // Same "don't reject a filter that's itself targeting this" symmetry as
+  // matchesNegativeList above — a filter naming the *same* qualifier (e.g.
+  // "CNC", or "CNC Programmer") must still find a "CNC Programmer" job, even
+  // though it isn't a software role. Checking the filter for the specific
+  // qualifier word (not requiring "programmer" in the filter text too) is
+  // what lets a bare "CNC" filter work, and comparing the *same* qualifier
+  // (not just "is the filter some disambiguated programmer title") is what
+  // stops a "CMM Programmer" filter from also exempting "CNC Programmer".
+  const jobQualifier = nonSoftwareProgrammerQualifier(normalizedJob);
+  if (jobQualifier && !normalizedFilter.split(' ').includes(jobQualifier)) {
     return false;
   }
 

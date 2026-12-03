@@ -18,6 +18,28 @@ const SAMPLE_COMPANY: Company = {
   distanceMiles: 3.2,
 };
 
+describe('ResultsList — links open in a new tab', () => {
+  it('opens the company link in a new tab, safely (no window.opener access)', () => {
+    render(
+      <ResultsList companies={[SAMPLE_COMPANY]} highlightedCompany={null} onHighlight={vi.fn()} />,
+    );
+
+    const companyLink = screen.getByRole('link', { name: /leidos/i });
+    expect(companyLink).toHaveAttribute('target', '_blank');
+    expect(companyLink).toHaveAttribute('rel', expect.stringContaining('noopener'));
+  });
+
+  it('opens a job apply link in a new tab, safely (no window.opener access)', () => {
+    render(
+      <ResultsList companies={[SAMPLE_COMPANY]} highlightedCompany={null} onHighlight={vi.fn()} />,
+    );
+
+    const jobLink = screen.getByRole('link', { name: /software engineer/i });
+    expect(jobLink).toHaveAttribute('target', '_blank');
+    expect(jobLink).toHaveAttribute('rel', expect.stringContaining('noopener'));
+  });
+});
+
 describe('ResultsList — "Load more" (docs/SPEC.md §7)', () => {
   it('does not render a "Load more" control when hasMore is false', () => {
     render(

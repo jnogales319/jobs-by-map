@@ -46,6 +46,21 @@ body {
   min-height: 100vh;
 }
 
+/* Standard sr-only pattern — visually hidden but still reachable by screen
+   readers, used to flag the job/company links below as opening in a new
+   tab (WCAG 2.2 AA: a context change like that shouldn't be a surprise). */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* The title/form/list/map previously slammed against the browser edge —
    give the page sensible margins and cap its width on wide viewports. */
 main {
