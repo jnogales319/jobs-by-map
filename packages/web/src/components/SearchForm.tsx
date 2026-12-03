@@ -171,32 +171,35 @@ export function SearchForm({
           onClick={onToggleFormCollapsed}
           aria-expanded={!isFormCollapsed}
           aria-controls={fieldsId}
-          aria-label={isFormCollapsed ? 'Show form' : 'Hide form'}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            width: '2rem',
-            height: '2rem',
-            padding: 0,
+            gap: '0.3rem',
+            padding: '0.3rem 0',
             background: 'none',
+            border: 'none',
+            font: 'inherit',
+            fontSize: '0.85em',
+            textDecoration: 'underline',
+            color: 'inherit',
             cursor: 'pointer',
           }}
         >
-          {/* A chevron, not text — pointing down while collapsed ("there's
-              more below, click to reveal") and rotating to point up once
-              expanded ("click to collapse it back"), the standard
-              accordion/disclosure convention. aria-label above carries the
-              same meaning for screen readers, since the icon alone can't. */}
+          {/* Icon *and* visible text (not an icon alone) — the chevron
+              points down while collapsed ("there's more below, click to
+              reveal") and rotates to point up once expanded ("click to
+              collapse it back"), the standard accordion/disclosure
+              convention; the text label is the button's accessible name. */}
           <svg
-            width="16"
-            height="16"
+            width="14"
+            height="14"
             viewBox="0 0 16 16"
             fill="none"
             aria-hidden="true"
             style={{
               transform: isFormCollapsed ? 'rotate(0deg)' : 'rotate(180deg)',
               transition: 'transform 0.15s ease',
+              flexShrink: 0,
             }}
           >
             <path
@@ -207,6 +210,7 @@ export function SearchForm({
               strokeLinejoin="round"
             />
           </svg>
+          {isFormCollapsed ? 'Show form' : 'Hide form'}
         </button>
       </div>
     </form>
