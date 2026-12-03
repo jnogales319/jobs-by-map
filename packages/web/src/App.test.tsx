@@ -372,27 +372,54 @@ describe('App', () => {
     expect(cached?.companies.map((c) => c.name)).toEqual(['Leidos', 'PageTwoCo']);
   });
 
-  it('hides the search form behind a toggle, and shows it again without losing what was typed', async () => {
+  it('hides the form fields behind a toggle, and shows them again without losing what was typed', async () => {
     const user = userEvent.setup();
     render(<App />);
 
     await user.type(screen.getByLabelText(/job title filter/i), 'Draft, not yet submitted');
 
-    const toggle = screen.getByRole('button', { name: /hide search form/i });
+    const toggle = screen.getByRole('button', { name: /hide form/i });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
     await user.click(toggle);
     expect(screen.getByLabelText(/job title filter/i)).not.toBeVisible();
-    expect(screen.getByRole('button', { name: /show search form/i })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /show form/i })).toHaveAttribute(
       'aria-expanded',
       'false',
     );
 
-    // Toggling back shows the form again with the draft input intact — the
-    // form stays mounted (hidden via the `hidden` attribute) specifically so
-    // this isn't lost, unlike it would be if the form were unmounted.
-    await user.click(screen.getByRole('button', { name: /show search form/i }));
+    // Toggling back shows the fields again with the draft input intact — the
+    // form stays mounted (hidden via display:none, not unmounted) specifically
+    // so this isn't lost.
+    await user.click(screen.getByRole('button', { name: /show form/i }));
     expect(screen.getByLabelText(/job title filter/i)).toBeVisible();
     expect(screen.getByLabelText(/job title filter/i)).toHaveValue('Draft, not yet submitted');
+  });
+
+  it('keeps the Search button visible and submittable while the fields are collapsed', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => SAMPLE_RESULT,
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    render(<App />);
+    await search(user);
+    await waitFor(() => {
+      expect(screen.getByText('Leidos')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /hide form/i }));
+    expect(screen.getByLabelText(/location/i)).not.toBeVisible();
+
+    const searchButton = screen.getByRole('button', { name: /^search$/i });
+    expect(searchButton).toBeVisible();
+
+    await user.click(searchButton);
+    // Resubmits with whatever the (hidden, but still-mounted) fields already
+    // held — the same query search() filled in above.
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(/1 company found/i);
+    });
   });
 });

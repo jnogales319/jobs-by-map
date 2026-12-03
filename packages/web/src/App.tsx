@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { Company, Coordinates, SearchQuery } from '@jobs-by-map/shared';
 import { SearchForm } from './components/SearchForm.tsx';
 import { ResultsList } from './components/ResultsList.tsx';
@@ -37,14 +37,12 @@ function centerFromCompanies(companies: Company[], fallback: Coordinates): Coord
 }
 
 function App() {
-  const formPanelId = useId();
   // Collapsing the form frees up page-level vertical space so the (already
   // fixed-height, independently-scrolling) results list below needs less
   // outer-page scrolling to come fully into view — raised in manual
-  // testing as the form+list together often exceeding one screen. Toggled
-  // via the `hidden` attribute, not conditional rendering, so SearchForm
-  // stays mounted and never loses whatever the user has typed but not yet
-  // submitted while the form is hidden.
+  // testing as the form+list together often exceeding one screen.
+  // SearchForm itself owns rendering the fields/toggle/Search button (see
+  // its own doc comment) — this is just the boolean and its setter.
   const [isFormCollapsed, setIsFormCollapsed] = useState(false);
   // Read once, synchronously, at mount — so a returning visit shows its
   // last results immediately rather than flashing empty before an effect
@@ -184,58 +182,14 @@ function App() {
 
   return (
     <main>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-        <h1>Jobs by Map</h1>
-        <button
-          type="button"
-          onClick={() => setIsFormCollapsed((collapsed) => !collapsed)}
-          aria-expanded={!isFormCollapsed}
-          aria-controls={formPanelId}
-          aria-label={isFormCollapsed ? 'Show search form' : 'Hide search form'}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '2rem',
-            height: '2rem',
-            padding: 0,
-            background: 'none',
-            cursor: 'pointer',
-          }}
-        >
-          {/* A chevron, not text — the direction itself communicates
-              expanded (pointing down, toward the form below) vs. collapsed
-              (pointing right, as if tucked away); aria-label above carries
-              the same meaning for screen readers, since an icon alone
-              wouldn't. */}
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-            style={{
-              transform: isFormCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
-              transition: 'transform 0.15s ease',
-            }}
-          >
-            <path
-              d="M4 6l4 4 4-4"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
-      <div id={formPanelId} hidden={isFormCollapsed}>
-        <SearchForm
-          onSearch={handleSearch}
-          isLoading={status === 'loading'}
-          {...(cachedAtMount && { initialQuery: cachedAtMount.query })}
-        />
-      </div>
+      <h1>Jobs by Map</h1>
+      <SearchForm
+        onSearch={handleSearch}
+        isLoading={status === 'loading'}
+        isFormCollapsed={isFormCollapsed}
+        onToggleFormCollapsed={() => setIsFormCollapsed((collapsed) => !collapsed)}
+        {...(cachedAtMount && { initialQuery: cachedAtMount.query })}
+      />
 
       {/* aria-live region: the loading/error state is announced to
           screen-reader users too, not just shown visually (docs/SPEC.md §8). */}
