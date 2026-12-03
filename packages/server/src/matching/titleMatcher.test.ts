@@ -105,6 +105,19 @@ describe('matchesTitleFilter — a filter that itself targets a non-software "pr
     expect(matchesTitleFilter('CNC Programmer', 'CNC Programmer')).toBe(true);
   });
 
+  it('a bare qualifier filter ("CNC") still finds "CNC Programmer" — the filter need not also say "programmer"', () => {
+    expect(matchesTitleFilter('CNC Programmer', 'CNC')).toBe(true);
+    expect(matchesTitleFilter('Senior CNC Machinist / Programmer', 'CNC Machinist')).toBe(true);
+  });
+
+  it('a different manufacturing discipline does NOT exempt a non-matching one (regression)', () => {
+    // Both are "disambiguated non-software programmer titles," but a CMM
+    // filter has no business matching a CNC job just because neither is
+    // software — the symmetry check requires the *same* qualifier.
+    expect(matchesTitleFilter('CNC Programmer', 'CMM Programmer')).toBe(false);
+    expect(matchesTitleFilter('CMM Programmer', 'CNC Programmer')).toBe(false);
+  });
+
   it('a cross-discipline search still excludes the non-software programmer title (regression)', () => {
     expect(matchesTitleFilter('CNC Programmer', 'Software Engineer')).toBe(false);
     expect(matchesTitleFilter('CMM Programmer', 'Software Engineer')).toBe(false);
