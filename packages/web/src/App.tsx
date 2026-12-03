@@ -37,13 +37,6 @@ function centerFromCompanies(companies: Company[], fallback: Coordinates): Coord
 }
 
 function App() {
-  // Collapsing the form frees up page-level vertical space so the (already
-  // fixed-height, independently-scrolling) results list below needs less
-  // outer-page scrolling to come fully into view — raised in manual
-  // testing as the form+list together often exceeding one screen.
-  // SearchForm itself owns rendering the fields/toggle/Search button (see
-  // its own doc comment) — this is just the boolean and its setter.
-  const [isFormCollapsed, setIsFormCollapsed] = useState(false);
   // Read once, synchronously, at mount — so a returning visit shows its
   // last results immediately rather than flashing empty before an effect
   // would run. A cache miss (nothing stored, or a read failure) yields
@@ -186,8 +179,6 @@ function App() {
       <SearchForm
         onSearch={handleSearch}
         isLoading={status === 'loading'}
-        isFormCollapsed={isFormCollapsed}
-        onToggleFormCollapsed={() => setIsFormCollapsed((collapsed) => !collapsed)}
         {...(cachedAtMount && { initialQuery: cachedAtMount.query })}
       />
 

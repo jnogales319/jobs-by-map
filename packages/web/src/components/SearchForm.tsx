@@ -40,29 +40,18 @@ interface SearchFormProps {
    * anywhere to come from.
    */
   initialQuery?: SearchQuery;
-  /**
-   * Whether the field inputs are currently hidden — raised in manual
-   * testing: the form plus status/results together often exceeded one
-   * screen. The Search button and the toggle itself are deliberately NOT
-   * part of what collapses (see the row below), so the control to bring
-   * the fields back — and the ability to resubmit the same search — is
-   * never itself hidden.
-   */
-  isFormCollapsed: boolean;
-  onToggleFormCollapsed: () => void;
 }
 
-export function SearchForm({
-  onSearch,
-  isLoading = false,
-  initialQuery,
-  isFormCollapsed,
-  onToggleFormCollapsed,
-}: SearchFormProps) {
+export function SearchForm({ onSearch, isLoading = false, initialQuery }: SearchFormProps) {
   const [location, setLocation] = useState(initialQuery?.location ?? '');
   const [rangeMiles, setRangeMiles] = useState(initialQuery?.rangeMiles ?? DEFAULT_RANGE_MILES);
   const [titleFilter, setTitleFilter] = useState(initialQuery?.titleFilter ?? '');
   const [excludeDefense, setExcludeDefense] = useState(initialQuery?.excludeDefense ?? false);
+  // Whether the field inputs are currently hidden — raised in manual
+  // testing: the form plus status/results together often exceeded one
+  // screen. Purely this component's own UI state — nothing outside
+  // SearchForm reads or persists it, so it isn't lifted to App.
+  const [isFormCollapsed, setIsFormCollapsed] = useState(false);
 
   const locationId = useId();
   const rangeId = useId();
@@ -72,6 +61,19 @@ export function SearchForm({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+
+    // The Search button deliberately sits outside the collapsible fields
+    // (see the row below) so a collapsed form stays submittable — but a
+    // required `<input>` that isn't rendered (a `display:none` ancestor,
+    // per the HTML Living Standard) is barred from constraint validation,
+    // so the browser's own "please fill out this field" blocking doesn't
+    // apply here. Re-check explicitly and re-expand instead of silently
+    // sending an incomplete query the form could never produce otherwise.
+    if (isFormCollapsed && (location.trim() === '' || titleFilter.trim() === '')) {
+      setIsFormCollapsed(false);
+      return;
+    }
+
     onSearch({ location, rangeMiles, titleFilter, excludeDefense });
   }
 
@@ -168,7 +170,7 @@ export function SearchForm({
         </button>
         <button
           type="button"
-          onClick={onToggleFormCollapsed}
+          onClick={() => setIsFormCollapsed((collapsed) => !collapsed)}
           aria-expanded={!isFormCollapsed}
           aria-controls={fieldsId}
           style={{
